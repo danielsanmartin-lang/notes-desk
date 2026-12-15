@@ -82,3 +82,17 @@ test('enlaces de HubSpot', () => {
 	assert.equal(parseHubspotRef('98765432').dealId, '98765432');
 	assert.equal(parseHubspotRef('https://google.com'), null);
 });
+
+test('detecta un partner nombrado (nombre, alias o parte de su valor de HubSpot), sin quitarlo del título', () => {
+	const partners = [
+		{ term: 'partner gamma / delta sec', name: 'Partner Gamma' },
+		{ term: 'partner gamma', name: 'Partner Gamma' },
+		{ term: 'delta sec', name: 'Partner Gamma' },
+		{ term: 'socio', name: 'Socio Tech' },
+	];
+	const p = parseQuick('Llamar a Delta Sec el viernes por Empresa 1', { now: new Date('2026-12-15T10:00:00'), partners });
+	assert.equal(p.partner, 'Partner Gamma');
+	assert.match(p.title, /Delta Sec/);
+	assert.equal(parseQuick('Reunión con Socio #nota', { partners }).partner, 'Socio Tech');
+	assert.equal(parseQuick('Socios varios', { partners }).partner, null, 'solo palabras completas');
+});

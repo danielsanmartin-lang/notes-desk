@@ -4,7 +4,8 @@
 //   !                      → destacada
 //   fechas en español      → "mañana", "pasado mañana", "el viernes", "en 3 días (laborables)", "30 oct", "lunes 10:00",
 //                            "la semana que viene"… Con hora, además, crea un recordatorio.
-// Lo que queda es el título. También detecta una empresa conocida si aparece en el texto.
+// Lo que queda es el título. También detecta una empresa conocida si aparece en el texto, y un partner (por su nombre,
+// un alias o su valor de HubSpot): no se guarda en la tarea, su ficha la encuentra al leer el texto.
 
 import * as chrono from 'chrono-node';
 import { addBusinessDays, addDays, nextDow, toDateStr, toDateTimeStr } from './dates.js';
@@ -62,9 +63,10 @@ function customDate(text, today) {
 
 /**
  * @param {string} text
- * @param {{ now?: Date, pocs?: {id:number,name:string,company?:string|null,color?:string|null}[], companies?: string[] }} [opts]
+ * @param {{ now?: Date, pocs?: {id:number,name:string,company?:string|null,color?:string|null}[], companies?: string[],
+ *   partners?: {term:string,name:string}[] }} [opts]  partners: formas de nombrar a cada partner, sin acentos, las largas antes
  */
-export function parseQuick(text, { now = new Date(), pocs = [], companies = [] } = {}) {
+export function parseQuick(text, { now = new Date(), pocs = [], companies = [], partners = [] } = {}) {
 	const out = {
 		title: '',
 		category: null,
@@ -75,6 +77,7 @@ export function parseQuick(text, { now = new Date(), pocs = [], companies = [] }
 		remindAt: null,
 		flagged: false,
 		company: null,
+		partner: null,
 		// El texto sin etiquetas pero con sus fechas: lo que se guarda si es una nota.
 		text: '',
 	};
@@ -138,6 +141,14 @@ export function parseQuick(text, { now = new Date(), pocs = [], companies = [] }
 	for (const c of known) {
 		if (c && new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(fold(c))}($|[^\\p{L}\\p{N}])`, 'u').test(folded)) {
 			out.company = c;
+			break;
+		}
+	}
+
+	const said = fold(out.text).replace(/\s+/g, ' ');
+	for (const p of partners) {
+		if (p.term && new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(p.term)}($|[^\\p{L}\\p{N}])`, 'u').test(said)) {
+			out.partner = p.name;
 			break;
 		}
 	}

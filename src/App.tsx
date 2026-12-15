@@ -26,6 +26,7 @@ import { useItemOps } from './lib/ops';
 import { useUI, type View } from './lib/store';
 import { AccountsView, AccountView } from './views/AccountViews';
 import { AgendaView } from './views/AgendaView';
+import { PartnersView, PartnerView } from './views/PartnerViews';
 import { FollowUpsView, TasksView, TodayView, TrashView } from './views/ListViews';
 import { ClosedPocsView, ClosedRfpsView, NewPocDialog, PocsView, PocView, RfpsView } from './views/PocViews';
 import { SettingsView } from './views/SettingsView';
@@ -70,6 +71,10 @@ function CurrentView({ view }: { view: View }) {
 			return <AccountsView />;
 		case 'account':
 			return <AccountView key={view.name} name={view.name} />;
+		case 'partners':
+			return <PartnersView />;
+		case 'partner':
+			return <PartnerView key={view.name} name={view.name} />;
 		case 'stats':
 			return <StatsView />;
 		case 'weeks':
@@ -118,6 +123,8 @@ export function App() {
 			if (target === 'settings') st().go({ kind: 'settings' });
 			if (target === 'today') st().go({ kind: 'today' });
 			if (target === 'versions') st().go({ kind: 'versions' });
+			if (target === 'back') st().goBack();
+			if (target === 'forward') st().goForward();
 			if (target === 'new') {
 				if (!COMPOSER_VIEWS.has(st().view.kind)) st().go({ kind: 'tasks' });
 				setTimeout(st().focusComposer, 60);
@@ -152,6 +159,13 @@ export function App() {
 			if (meta && e.key === ',') {
 				e.preventDefault();
 				st.go({ kind: 'settings' });
+				return;
+			}
+			// Atrás / Adelante: ⌘[ ⌘] como en Safari y Finder (en la app de escritorio los atiende el menú).
+			if (meta && (e.key === '[' || e.key === ']') && !e.shiftKey && !e.altKey) {
+				e.preventDefault();
+				if (e.key === '[') st.goBack();
+				else st.goForward();
 				return;
 			}
 			if (meta && /^[1-9]$/.test(e.key)) {
@@ -194,6 +208,19 @@ export function App() {
 		window.addEventListener('keydown', onKey);
 		return () => window.removeEventListener('keydown', onKey);
 	}, [ops]);
+
+	// Botones laterales del ratón (atrás / adelante).
+	useEffect(() => {
+		const onMouse = (e: MouseEvent) => {
+			if (e.button !== 3 && e.button !== 4) return;
+			e.preventDefault();
+			const st = useUI.getState();
+			if (e.button === 3) st.goBack();
+			else st.goForward();
+		};
+		window.addEventListener('mouseup', onMouse);
+		return () => window.removeEventListener('mouseup', onMouse);
+	}, []);
 
 	const onDragStart = ({ active }: DragStartEvent) => setDragItem((active.data.current?.item as Item) ?? null);
 

@@ -1,7 +1,7 @@
 // Campo de "nueva tarea" con lenguaje natural. Al escribir se abre debajo un menú por filas (tipo, empresa,
 // PoC, RFP y fecha) con lo que ha entendido del texto ya marcado.
 
-import { Bell, Building2, CalendarDays, Plus, Star, X } from 'lucide-react';
+import { Bell, Building2, CalendarDays, Handshake, Plus, Star, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -35,6 +35,8 @@ export interface Parsed {
 	remindAt: string | null;
 	flagged: boolean;
 	company: string | null;
+	/** Partner nombrado en el texto (no se guarda: su ficha lo encuentra leyendo el texto). */
+	partner: string | null;
 	/** El texto sin etiquetas pero con sus fechas: el cuerpo si es una nota. */
 	text: string;
 }
@@ -50,6 +52,7 @@ export function useQuickParse(text: string): Parsed {
 				now: new Date(),
 				pocs: pocs.filter((p) => p.status !== 'won' && p.status !== 'lost'),
 				companies: sugg?.companies ?? [],
+				partners: sugg?.partner_terms ?? [],
 			}) as Parsed,
 		[text, pocs, sugg],
 	);
@@ -65,12 +68,13 @@ export function useCreateFromParsed() {
 			const company = parsed.company ?? defaults.company ?? null;
 			const pocId = parsed.pocId ?? defaults.poc_id ?? null;
 			if (!body) return null;
-			if (!company && !pocId) {
+			// Sin empresa ni PoC vale si nombra a un partner: va a su ficha.
+			if (!company && !pocId && !parsed.partner) {
 				toast.error('¿De qué empresa es la nota? Elígela en el menú');
 				return null;
 			}
 			const note = await a.addNote({ body, poc_id: pocId, company });
-			return { note, where: (pocId && parsed.pocName) || company || 'la PoC' };
+			return { note, where: (pocId && parsed.pocName) || company || parsed.partner || 'la PoC' };
 		}
 		const pocId = parsed.pocId ?? (category === 'poc' ? defaults.poc_id : undefined);
 		if (!parsed.title) return null;
@@ -121,6 +125,12 @@ export function ParsedChips({ parsed, defaults, today }: { parsed: Parsed; defau
 		chips.push(
 			<Chip key="company" tone="neutral" icon={<Building2 />}>
 				{parsed.company}
+			</Chip>,
+		);
+	if (parsed.partner)
+		chips.push(
+			<Chip key="partner" tone="ok" icon={<Handshake />}>
+				{parsed.partner}
 			</Chip>,
 		);
 	if (parsed.flagged)
@@ -392,6 +402,13 @@ function ComposerMenu({
 					{hasRfps && <ProjectRow kind="rfp" pocs={pocs} pocId={pocId} company={company} onPoc={onPoc} refocus={refocus} />}
 				</>
 			)}
+			{parsed.partner && (
+				<Row label="Partner">
+					<span className="inline-flex h-6 items-center gap-1 rounded-md bg-ok-soft px-1.5 text-[12px] font-medium text-ok [&>svg]:size-3.5" title="Saldrá en su ficha porque lo nombras">
+						<Handshake /> {parsed.partner}
+					</span>
+				</Row>
+			)}
 			{kind !== 'note' && (
 				<Row label="Fecha">
 					<button type="button" onMouseDown={keep} onClick={() => onDate(null)} className={chipClass(!dueDate)}>
@@ -501,7 +518,12 @@ export function Composer({
 				description: res.note.body ?? undefined,
 				action: {
 					label: 'Abrir',
-					onClick: () => (pocId != null ? go({ kind: 'poc', id: pocId }) : company && go({ kind: 'account', name: company })),
+					onClick: () =>
+						pocId != null
+							? go({ kind: 'poc', id: pocId })
+							: company
+								? go({ kind: 'account', name: company })
+								: parsed.partner && go({ kind: 'partner', name: parsed.partner }),
 				},
 			});
 			return;

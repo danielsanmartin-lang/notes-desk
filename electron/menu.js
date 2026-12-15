@@ -45,6 +45,8 @@ export function buildMenu({ dev, navigate, quickCapture, checkUpdates }) {
 			label: 'Visualización',
 			submenu: [
 				{ label: 'Inicio', accelerator: 'Cmd+1', click: () => navigate('today') },
+				{ label: 'Atrás', accelerator: 'Cmd+[', click: () => navigate('back') },
+				{ label: 'Adelante', accelerator: 'Cmd+]', click: () => navigate('forward') },
 				{ type: 'separator' },
 				...(dev ? [{ role: 'reload', label: 'Recargar' }, { role: 'toggleDevTools', label: 'Herramientas de desarrollo' }, { type: 'separator' }] : []),
 				{ role: 'resetZoom', label: 'Tamaño real' },

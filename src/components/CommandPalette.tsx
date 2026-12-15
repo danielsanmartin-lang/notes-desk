@@ -24,6 +24,7 @@ import {
 	Target,
 	Trash2,
 	Trophy,
+	Handshake,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { fold } from '../../shared/quickparse.js';
@@ -73,6 +74,7 @@ export function CommandPalette() {
 		{ id: 'go-rfps', label: 'Ir a RFPs en curso', icon: <ScrollText />, run: nav({ kind: 'rfps' }) },
 		{ id: 'go-rfps-closed', label: 'Ir a RFPs concluidas', icon: <Award />, run: nav({ kind: 'rfps-closed' }) },
 		{ id: 'go-accounts', label: 'Ir a Cuentas', icon: <Building2 />, hint: '⌘6', run: nav({ kind: 'accounts' }) },
+		{ id: 'go-partners', label: 'Ir a Partners', icon: <Handshake />, run: nav({ kind: 'partners' }) },
 		{ id: 'go-stats', label: 'Ir a Estadísticas', icon: <BarChart3 />, hint: '⌘7', run: nav({ kind: 'stats' }) },
 		{ id: 'go-weeks', label: 'Ir a Semanas', icon: <Archive />, hint: '⌘8', run: nav({ kind: 'weeks' }) },
 		{ id: 'go-trash', label: 'Ir a la Papelera', icon: <Trash2 />, hint: '⌘9', run: nav({ kind: 'trash' }) },
@@ -88,6 +90,7 @@ export function CommandPalette() {
 		{ heading: 'RFPs', list: found.filter((p) => p.kind === 'rfp') },
 	].filter((g) => g.list.length);
 	const accounts = q.trim() ? (data?.accounts ?? []) : [];
+	const partners = q.trim() ? (data?.partners ?? []) : [];
 	const planHits = q.trim() ? (data?.plan_hits ?? []) : [];
 	const blockers = q.trim() ? (data?.blockers ?? []) : [];
 	const documents = q.trim() ? (data?.documents ?? []) : [];
@@ -147,6 +150,24 @@ export function CommandPalette() {
 								className={itemClass}
 							>
 								<Building2 />
+								<span className="flex-1 truncate">{name}</span>
+							</Command.Item>
+						))}
+					</Command.Group>
+				)}
+				{partners.length > 0 && (
+					<Command.Group heading="Partners" className="mb-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-fg-3">
+						{partners.map((name) => (
+							<Command.Item
+								key={`partner-${name}`}
+								value={`partner-${name}`}
+								onSelect={() => {
+									go({ kind: 'partner', name });
+									close();
+								}}
+								className={itemClass}
+							>
+								<Handshake />
 								<span className="flex-1 truncate">{name}</span>
 							</Command.Item>
 						))}

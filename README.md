@@ -40,10 +40,17 @@ place. Everything is stored in a local SQLite database: no account, no cloud.
     submission stays, in red, until the RFP is submitted or closed). The daily digest lists them too.
   - Suggested RFP tasks (set in Settings) are added with one click.
 - **Accounts**: built automatically from the company of each task and project (ignoring case and
-  accents). Each account gathers what is on you, what is waiting, its projects, contacts, what was
-  done in the last 30 days and its history.
+  accents), or created by hand with **New account**. Each account gathers what is on you, what is
+  waiting, its projects, contacts, what was done in the last 30 days, its history and the partners it
+  works with. Click the name to rename it (or merge it into another account).
+- **Partners**: saved in the local database (never in the code), or picked up from the partner of each
+  project. A partner page shows its projects and RFPs, its HubSpot deals, the clients it brought or
+  worked on (from projects, tasks that mention it, or added by hand), contacts, the tasks and history
+  that name it, and notes. Naming a partner (or one of its aliases) anywhere links it to its page;
+  nothing is stored on the task. The top partners by HubSpot deals can be imported in one go.
 - **Stats**: completed items, touches and replies per week, reply rate and time, follow-ups by age,
-  touches by channel, most active accounts and projects by region. Periods from 4 weeks to 1 year.
+  touches by channel, most active accounts, projects by region and results per partner (win rate,
+  amount won and in progress). Periods from 4 weeks to 1 year.
 - **Weeks**: for each ISO week, what was completed, touched and answered. **Copy summary** puts it on
   the clipboard as Markdown.
 - **Trash**: deleted items can be restored until you empty it.
@@ -94,7 +101,8 @@ dark version.
 
 ### Shortcuts
 
-⌘K search and actions · ⌘F Home search · ⌘N new task · ⌘1–9 sections · ⌘, settings · ↑ ↓ move
+⌘K search and actions · ⌘F Home search · ⌘N new task · ⌘1–9 sections · ⌘[ ⌘] back and forward (also
+the ‹ › buttons next to Search and the mouse side buttons) · ⌘, settings · ↑ ↓ move
 through the list · Space complete · ⌘T log a touch · ⌘⌫ move to trash · Esc close the panel. Dragging
 an item onto a project or category in the sidebar moves it there.
 

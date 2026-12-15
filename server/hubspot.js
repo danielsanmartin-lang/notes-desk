@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { dealUrl } from '../shared/hubspot.js';
+import { companyUrl, dealUrl } from '../shared/hubspot.js';
 import { HttpError } from './repo.js';
 
 const ENV_PATH = path.join(os.homedir(), '.hermes', '.env');
@@ -113,4 +113,96 @@ export async function searchDeals(query, portalId, { ownerId, pipelineId, stages
 export async function fetchPortalId() {
 	const d = await call('/account-info/v3/details');
 	return d.portalId ? String(d.portalId) : null;
+}
+
+// ── Partners ─────────────────────────────────────────────────────────────────
+// En los deals, el partner va en dos propiedades de selección: la principal y la secundaria.
+export const PARTNER_PROPS = { primary: 'partner_test', secondary: 'partner_secondary' };
+const MAX_PAGES = 20; // 100 deals por página
+
+/** Todas las páginas de una búsqueda de deals (hasta MAX_PAGES). */
+async function searchAll(body) {
+	const out = [];
+	let after;
+	for (let page = 0; page < MAX_PAGES; page++) {
+		const data = await call('/crm/v3/objects/deals/search', { method: 'POST', body: { ...body, limit: 100, ...(after ? { after } : {}) } });
+		out.push(...(data.results ?? []));
+		after = data.paging?.next?.after;
+		if (!after) break;
+	}
+	return out;
+}
+
+/**
+ * Deals de un partner (como principal o secundario), de todo el equipo; mine = el owner es el de Ajustes.
+ * Los más recientes primero.
+ */
+export async function partnerDeals(value, portalId, { ownerId = '', stages = [] } = {}) {
+	const v = String(value ?? '').trim();
+	if (!v) return [];
+	const deals = await searchAll({
+		filterGroups: Object.values(PARTNER_PROPS).map((propertyName) => ({ filters: [{ propertyName, operator: 'EQ', value: v }] })),
+		properties: [...PROPS, 'hubspot_owner_id', 'hs_is_closed', 'hs_is_closed_won', PARTNER_PROPS.primary, PARTNER_PROPS.secondary],
+		sorts: [{ propertyName: 'createdate', direction: 'DESCENDING' }],
+	});
+	const labels = await stageLabels(deals, stages);
+	const companies = await dealCompanies(deals.map((d) => String(d.id)), portalId);
+	return deals.map((d) => {
+		const p = d.properties ?? {};
+		return {
+			...mapDeal(d, portalId, labels),
+			company: companies.get(String(d.id)) ?? null,
+			role: p[PARTNER_PROPS.primary] === v ? 'primary' : 'secondary',
+			mine: !!ownerId && String(p.hubspot_owner_id ?? '') === String(ownerId),
+			closed: p.hs_is_closed === 'true',
+			won: p.hs_is_closed_won === 'true',
+		};
+	});
+}
+
+/**
+ * Empresa principal de cada deal (la primera asociada): Map(dealId → { id, name, url }). Si HubSpot falla, vacío:
+ * los deals se enseñan igual, sin empresa.
+ */
+async function dealCompanies(dealIds, portalId) {
+	const out = new Map();
+	try {
+		const companyOf = new Map();
+		for (let i = 0; i < dealIds.length; i += 100) {
+			const inputs = dealIds.slice(i, i + 100).map((id) => ({ id }));
+			const data = await call('/crm/v4/associations/deals/companies/batch/read', { method: 'POST', body: { inputs } });
+			for (const r of data.results ?? []) if (r.to?.[0]) companyOf.set(String(r.from.id), String(r.to[0].toObjectId));
+		}
+		const ids = [...new Set(companyOf.values())];
+		const names = new Map();
+		for (let i = 0; i < ids.length; i += 100) {
+			const inputs = ids.slice(i, i + 100).map((id) => ({ id }));
+			const data = await call('/crm/v3/objects/companies/batch/read', { method: 'POST', body: { inputs, properties: ['name'] } });
+			for (const c of data.results ?? []) names.set(String(c.id), c.properties?.name ?? null);
+		}
+		for (const [deal, company] of companyOf) out.set(deal, { id: company, name: names.get(company) ?? null, url: companyUrl(portalId, company) });
+	} catch {
+		// Sin empresas: no impide ver los deals.
+	}
+	return out;
+}
+
+/** Partners de HubSpot por número de deals (como principal o secundario): { value, deals, mine }. */
+export async function partnerRanking({ ownerId = '' } = {}) {
+	const deals = await searchAll({
+		filterGroups: Object.values(PARTNER_PROPS).map((propertyName) => ({ filters: [{ propertyName, operator: 'HAS_PROPERTY' }] })),
+		properties: ['hubspot_owner_id', PARTNER_PROPS.primary, PARTNER_PROPS.secondary],
+	});
+	const count = new Map();
+	for (const d of deals) {
+		const p = d.properties ?? {};
+		const mine = !!ownerId && String(p.hubspot_owner_id ?? '') === String(ownerId);
+		for (const v of new Set([p[PARTNER_PROPS.primary], p[PARTNER_PROPS.secondary]].filter(Boolean))) {
+			const c = count.get(v) ?? { value: v, deals: 0, mine: 0 };
+			c.deals++;
+			if (mine) c.mine++;
+			count.set(v, c);
+		}
+	}
+	return [...count.values()].sort((a, b) => b.deals - a.deals || b.mine - a.mine || a.value.localeCompare(b.value, 'es'));
 }

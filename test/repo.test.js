@@ -233,7 +233,7 @@ test('migración 012: rehacer la tabla de PoCs no borra sus tareas, contactos ni
 	const before = ['items', 'poc_admins', 'activity', 'pocs'].map(count);
 	db.pragma('user_version = 11');
 	migrate(db);
-	assert.equal(db.pragma('user_version', { simple: true }), 15);
+	assert.equal(db.pragma('user_version', { simple: true }), 17);
 	assert.deepEqual(['items', 'poc_admins', 'activity', 'pocs'].map(count), before);
 	assert.equal(db.pragma('foreign_keys', { simple: true }), 1, 'las claves foráneas vuelven a estar activas');
 	assert.equal(r.getPoc(poc.id).poc.partner, 'Partner 4');
@@ -1334,4 +1334,175 @@ test('etapas de HubSpot a mano: se validan y se guardan limpias', async () => {
 	assert.throws(() => repo.setSettings({ hubspot_stages: [{ id: '12', name: '' }] }), /Falta el nombre/);
 	assert.throws(() => repo.setSettings({ hubspot_stages: [{ id: 'a b', name: 'X' }] }), /ID de una etapa/);
 	assert.throws(() => repo.setSettings({ hubspot_stages: 'PoC' }), /Formato/);
+});
+
+test('cuentas a mano: se crean sin tareas, no se duplican y solo se quitan mientras estén vacías', () => {
+	const acc = repo.createAccount({ name: 'Empresa 40', hubspot: '987' });
+	assert.equal(acc.name, 'Empresa 40');
+	assert.equal(acc.manual, true);
+	assert.equal(acc.hubspot_company_id, '987');
+	assert.ok(repo.listAccounts().some((a) => a.key === 'empresa 40'), 'sale en Cuentas sin tener nada');
+	assert.equal(repo.getAccount('empresa 40').open.length, 0);
+	assert.throws(() => repo.createAccount({ name: 'EMPRESA 40' }), /ya está en Cuentas/);
+	assert.throws(() => repo.createAccount({ name: '  ' }), /nombre/);
+
+	repo.createItem({ category: 'task', title: 'Llamar', company: 'Empresa 41' });
+	assert.throws(() => repo.createAccount({ name: 'Empresa 41' }), /ya está en Cuentas/, 'una que sale sola tampoco');
+	assert.throws(() => repo.deleteAccount('Empresa 41'), /creadas a mano/);
+
+	// Con un enlace de HubSpot (fila en accounts sin manual) una cuenta que sale sola no se vuelve manual.
+	repo.setAccountHubspot('Empresa 41', '555');
+	assert.equal(repo.listAccounts().find((a) => a.key === 'empresa 41').manual, false);
+
+	repo.createItem({ category: 'task', title: 'Preparar demo', company: 'Empresa 40' });
+	assert.throws(() => repo.deleteAccount('Empresa 40'), /ya tiene/);
+
+	repo.createAccount({ name: 'Empresa 42' });
+	repo.deleteAccount('Empresa 42');
+	assert.ok(!repo.listAccounts().some((a) => a.key === 'empresa 42'));
+});
+
+test('partners: guardados y los que salen de las PoCs, con alias, renombrado y ficha', () => {
+	const p1 = repo.createPoc({ name: 'PoC 1', company: 'Empresa 50', partner: 'Partner A' });
+	repo.createPoc({ name: 'PoC 2', company: 'Empresa 51', partner: 'partner a' });
+	repo.createPoc({ name: 'RFP 1', kind: 'rfp', company: 'Empresa 52', partner: 'Partner B Corto' });
+	repo.createPoc({ name: 'PoC 3', company: 'Empresa 53', partner: 'Partner C' });
+
+	// Sin guardar nada, salen de las PoCs (agrupando mayúsculas y acentos).
+	let list = repo.listPartners();
+	assert.deepEqual(
+		list.map((p) => [p.name, p.saved, p.pocs.length]),
+		[
+			['Partner A', false, 2],
+			['Partner B Corto', false, 1],
+			['Partner C', false, 1],
+		],
+	);
+
+	// Guardado con un alias: recoge la RFP que lo escribe de otra forma.
+	const b = repo.createPartner({ name: 'Partner B', aliases: 'Partner B Corto, partner b', hubspot_value: 'Partner B / Grupo' });
+	assert.deepEqual(b.aliases, ['Partner B Corto']);
+	assert.equal(b.pocs.length, 1);
+	assert.equal(b.open_rfps, 1);
+	assert.deepEqual(b.accounts.map((a) => a.name), ['Empresa 52']);
+	assert.throws(() => repo.createPartner({ name: 'partner b corto' }), /ya está en Partners/);
+	assert.equal(repo.partnerKeyOf('Partner B / Grupo'), 'partner b', 'su valor de HubSpot también lo identifica');
+
+	// Un partner guardado sin PoCs también sale; las sugerencias lo incluyen.
+	repo.createPartner({ name: 'Partner D' });
+	list = repo.listPartners();
+	assert.ok(list.some((p) => p.name === 'Partner D' && p.saved && p.pocs.length === 0));
+	assert.ok(!list.some((p) => p.name === 'Partner B Corto'));
+	assert.ok(repo.suggestions().partners.includes('Partner D'));
+
+	// Editar uno que solo salía de las PoCs lo guarda; renombrarlo deja el nombre anterior como alias.
+	const a = repo.updatePartner('partner a', { name: 'Partner A Global', notes: 'Socio principal en la zona' });
+	assert.equal(a.saved, true);
+	assert.equal(a.pocs.length, 2);
+	assert.deepEqual(a.aliases, ['Partner A']);
+	assert.equal(repo.getPartner('Partner A').name, 'Partner A Global');
+	assert.equal(repo.search('global').partners[0], 'Partner A Global');
+
+	// Contactos del partner y lo que espera respuesta del partner.
+	repo.addPocAdmin(p1.id, { name: 'Nombre 60', email: 'nombre60@partner.test', kind: 'partner' });
+	const item = repo.createItem({ category: 'poc', poc_id: p1.id, title: 'Pedir credenciales al partner' });
+	repo.touchItem(item.id, { channel: 'email' });
+	const detail = repo.getPartner('Partner A Global');
+	assert.deepEqual(detail.contacts.map((c) => [c.name, c.pocs.length]), [['Nombre 60', 1]]);
+	assert.deepEqual(detail.partner_items.map((i) => i.title), ['Pedir credenciales al partner']);
+	assert.ok(detail.waiting_since);
+
+	// Quitarlo borra sus datos, no sus PoCs: vuelve a salir como sin guardar.
+	repo.deletePartner('Partner A Global');
+	assert.equal(repo.getPartner('Partner A').saved, false);
+	assert.throws(() => repo.getPartner('Nadie'), /no existe/);
+	assert.throws(() => repo.deletePartner('Partner C'), /no existe/, 'uno sin guardar no se quita');
+});
+
+test('renombrar una cuenta: cambia en tareas, PoCs y notas y se lleva sus datos; con merge se junta con otra', () => {
+	repo.createItem({ category: 'task', title: 'Llamar', company: 'Empresa 70' });
+	const poc = repo.createPoc({ name: 'PoC 70', company: 'empresa 70' });
+	repo.addNote({ body: 'Reunión', company: 'Empresa 70' });
+	repo.setAccountHubspot('Empresa 70', '700');
+	repo.setAccountDeal('Empresa 70', true);
+
+	const acc = repo.renameAccount('Empresa 70', { name: 'Empresa Setenta' });
+	assert.equal(acc.name, 'Empresa Setenta');
+	assert.equal(acc.hubspot_company_id, '700');
+	assert.equal(acc.deal_open, true);
+	assert.equal(repo.getPoc(poc.id).poc.company, 'Empresa Setenta');
+	assert.ok(!repo.listAccounts().some((a) => a.key === 'empresa 70'));
+	assert.equal(repo.getAccount('Empresa Setenta').activity.length, 1);
+	assert.throws(() => repo.renameAccount('Empresa Setenta', { name: ' ' }), /nombre/);
+
+	repo.createItem({ category: 'task', title: 'Otra', company: 'Empresa 71' });
+	repo.setAccountLocation('Empresa 71', { country: 'PE', region: null, city: null });
+	assert.throws(() => repo.renameAccount('Empresa 71', { name: 'empresa setenta' }), /Ya hay una cuenta/);
+	const merged = repo.renameAccount('Empresa 71', { name: 'empresa setenta', merge: true });
+	assert.equal(merged.name, 'Empresa Setenta', 'se queda el nombre de la cuenta de destino');
+	assert.equal(merged.hubspot_company_id, '700');
+	assert.equal(merged.country, 'PE', 'lo que le faltaba lo toma de la otra');
+	assert.equal(repo.getAccount('Empresa Setenta').open.length, 2);
+	assert.ok(!repo.listAccounts().some((a) => a.key === 'empresa 71'));
+});
+
+test('partners: nombrarlo en una tarea o nota lo asocia a su ficha, y sus cuentas salen de PoCs, menciones y a mano', () => {
+	repo.createPartner({ name: 'Partner Gamma', aliases: 'Gamma', hubspot_value: 'Partner Gamma / Delta Sec' });
+	repo.createPoc({ name: 'PoC 80', company: 'Empresa 80', partner: 'Gamma' });
+	const t = repo.createItem({ category: 'task', title: 'Pedir a gamma el precio para Empresa 81', company: 'Empresa 81' });
+	repo.createItem({ category: 'task', title: 'Gammaray no es un partner', company: 'Empresa 82' });
+	repo.addNote({ body: 'Delta Sec confirma el margen', company: 'Empresa 83' });
+	// Una nota sin empresa vale si nombra a un partner; si no nombra a ninguno, no.
+	repo.addNote({ body: 'Comida con Partner Gamma' });
+	assert.throws(() => repo.addNote({ body: 'Comida con alguien' }), /partner de la nota/);
+
+	const p = repo.getPartner('Partner Gamma');
+	assert.deepEqual(p.mentioned_items.map((i) => i.id), [t.id]);
+	assert.equal(p.activity.length, 2);
+	assert.deepEqual(p.mentions, { items: 1, notes: 2 });
+	assert.deepEqual(
+		p.accounts.map((a) => [a.name, a.partner_via]).sort((x, y) => x[0].localeCompare(y[0])),
+		[
+			['Empresa 80', ['poc']],
+			['Empresa 81', ['mention']],
+			['Empresa 83', ['mention']],
+		],
+	);
+
+	// A mano: una cuenta que no existe se crea; se puede quitar.
+	repo.linkPartnerAccount('Gamma', 'Empresa 84');
+	repo.linkPartnerAccount('Partner Gamma', 'Empresa 80');
+	const linked = repo.getPartner('Partner Gamma').accounts;
+	assert.deepEqual(linked.find((a) => a.name === 'Empresa 84').partner_via, ['manual']);
+	assert.deepEqual(linked.find((a) => a.name === 'Empresa 80').partner_via, ['poc', 'manual']);
+	assert.deepEqual(repo.getAccount('Empresa 84').partners.map((x) => [x.name, x.via]), [['Partner Gamma', ['manual']]]);
+	assert.deepEqual(repo.getAccount('Empresa 81').partners.map((x) => x.name), ['Partner Gamma']);
+
+	// Renombrar la cuenta se lleva el enlace.
+	repo.renameAccount('Empresa 84', { name: 'Empresa 85' });
+	assert.ok(repo.getPartner('Partner Gamma').accounts.some((a) => a.name === 'Empresa 85' && a.partner_via.includes('manual')));
+	repo.unlinkPartnerAccount('Partner Gamma', 'Empresa 85');
+	assert.ok(!repo.getPartner('Partner Gamma').accounts.some((a) => a.name === 'Empresa 85'));
+
+	// Para detectar al escribir: todas sus formas, las más largas primero.
+	const terms = repo.suggestions().partner_terms.filter((x) => x.name === 'Partner Gamma').map((x) => x.term);
+	assert.deepEqual(terms, ['partner gamma / delta sec', 'partner gamma', 'delta sec', 'gamma']);
+});
+
+test('estadísticas por partner: en curso, ganadas, perdidas, éxito e importes; las RFPs descartadas no cuentan', () => {
+	repo.createPartner({ name: 'Partner Eta', aliases: 'Eta' });
+	const a = repo.createPoc({ name: 'PoC 90', company: 'Empresa 90', partner: 'Eta', country: 'ES', amount: 10000, currency: 'EUR' });
+	const b = repo.createPoc({ name: 'PoC 91', company: 'Empresa 91', partner: 'Partner Eta', country: 'PE', amount: 5000, currency: 'USD' });
+	repo.createPoc({ name: 'PoC 92', company: 'Empresa 92', partner: 'Partner Eta', country: 'ES', amount: 3000, currency: 'EUR' });
+	const r = repo.createPoc({ name: 'RFP 90', kind: 'rfp', company: 'Empresa 93', partner: 'Partner Eta', country: 'ES' });
+	repo.setPocStatus(a.id, { status: 'won' });
+	repo.setPocStatus(b.id, { status: 'lost' });
+	repo.setPocStatus(r.id, { status: 'declined' });
+
+	const eta = repo.stats(12).partners.find((x) => x.name === 'Partner Eta');
+	assert.deepEqual([eta.total, eta.open, eta.won, eta.lost, eta.win_rate], [4, 1, 1, 1, 50]);
+	assert.deepEqual(eta.won_amounts, [{ currency: 'EUR', value: 10000 }]);
+	assert.deepEqual(eta.open_amounts, [{ currency: 'EUR', value: 3000 }]);
+	const iberia = repo.stats(12, 'iberia').partners.find((x) => x.name === 'Partner Eta');
+	assert.deepEqual([iberia.total, iberia.lost, iberia.win_rate], [3, 0, 100]);
 });

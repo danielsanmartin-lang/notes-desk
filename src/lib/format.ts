@@ -1,5 +1,5 @@
 import { daysBetween, formatDay, parseDate } from '../../shared/dates.js';
-import type { Category, Channel, Item } from '../api/types';
+import type { Category, Channel, Item, PartnerVia } from '../api/types';
 
 export const CATEGORY_LABEL: Record<Category, string> = { followup: 'Follow-up', task: 'Tarea', poc: 'PoC' };
 
@@ -54,6 +54,14 @@ export const initials = (name: string) =>
 		.slice(0, 2)
 		.map((w) => w[0]!.toUpperCase())
 		.join('');
+
+/** Por qué una cuenta va con un partner. */
+export const VIA_LABEL: Record<PartnerVia | 'hubspot', string> = {
+	poc: 'PoC / RFP',
+	manual: 'A mano',
+	mention: 'Lo mencionas',
+	hubspot: 'Deal en HubSpot',
+};
 
 export const capFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 

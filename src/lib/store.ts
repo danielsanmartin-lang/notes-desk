@@ -13,6 +13,8 @@ export type View =
 	| { kind: 'poc'; id: number }
 	| { kind: 'accounts' }
 	| { kind: 'account'; name: string }
+	| { kind: 'partners' }
+	| { kind: 'partner'; name: string }
 	| { kind: 'stats' }
 	| { kind: 'weeks'; week?: string }
 	| { kind: 'trash' }
@@ -20,6 +22,11 @@ export type View =
 	| { kind: 'settings' };
 
 const VIEW_KEY = 'zd.view';
+/** Pasos que se recuerdan hacia atrás (solo en memoria: se pierden al cerrar la app). */
+const HISTORY_MAX = 50;
+
+/** Cómo se llega a una vista: navegando a ella, o con Atrás / Adelante. */
+type NavMode = 'push' | 'back' | 'forward';
 
 function loadView(): View {
 	try {
@@ -54,7 +61,13 @@ interface UIState {
 	/** Hay cambios pendientes en Ajustes: pide confirmación antes de salir. */
 	settingsDirty: boolean;
 	pendingView: View | null;
+	pendingMode: NavMode;
+	/** Vistas anteriores (la última es la más reciente) y las que se dejaron al ir atrás. */
+	back: View[];
+	forward: View[];
 	go: (view: View) => void;
+	goBack: () => void;
+	goForward: () => void;
 	select: (id: number | null) => void;
 	setPaletteOpen: (open: boolean) => void;
 	setTouchOpen: (open: boolean) => void;
@@ -67,44 +80,73 @@ interface UIState {
 	cancelLeaveSettings: () => void;
 }
 
-export const useUI = create<UIState>((set, get) => ({
-	view: loadView(),
-	selectedId: null,
-	paletteOpen: false,
-	touchOpen: false,
-	replyOpen: false,
-	newPocOpen: false,
-	listIds: [],
-	composerFocus: 0,
-	settingsDirty: false,
-	pendingView: null,
-	go: (view) => {
+export const useUI = create<UIState>((set, get) => {
+	/** Cambia de vista y apunta el paso en el historial según cómo se llegó. */
+	const apply = (view: View, mode: NavMode) => {
+		const { view: cur, back, forward } = get();
+		saveView(view);
+		const nav =
+			mode === 'back'
+				? { back: back.slice(0, -1), forward: [cur, ...forward].slice(0, HISTORY_MAX) }
+				: mode === 'forward'
+					? { back: [...back, cur].slice(-HISTORY_MAX), forward: forward.slice(1) }
+					: sameView(cur, view)
+						? {}
+						: { back: [...back, cur].slice(-HISTORY_MAX), forward: [] };
+		set({ view, ...nav, touchOpen: false, replyOpen: false, pendingView: null, pendingMode: 'push' });
+	};
+	/** Con cambios sin guardar en Ajustes, pide confirmación antes de salir. */
+	const navigate = (view: View, mode: NavMode) => {
 		const cur = get();
 		if (cur.view.kind === 'settings' && cur.settingsDirty && view.kind !== 'settings') {
-			set({ pendingView: view });
+			set({ pendingView: view, pendingMode: mode });
 			return;
 		}
-		saveView(view);
-		set({ view, touchOpen: false, replyOpen: false, pendingView: null });
-	},
-	select: (selectedId) => set({ selectedId, touchOpen: false, replyOpen: false }),
-	setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
-	setTouchOpen: (touchOpen) => set({ touchOpen }),
-	setReplyOpen: (replyOpen) => set({ replyOpen }),
-	setNewPocOpen: (newPocOpen) => set({ newPocOpen }),
-	setListIds: (listIds) => set({ listIds }),
-	focusComposer: () => set((s) => ({ composerFocus: s.composerFocus + 1 })),
-	setSettingsDirty: (settingsDirty) => set({ settingsDirty }),
-	confirmLeaveSettings: () => {
-		const next = get().pendingView;
-		if (!next) return;
-		saveView(next);
-		set({ view: next, settingsDirty: false, pendingView: null, touchOpen: false, replyOpen: false });
-	},
-	cancelLeaveSettings: () => set({ pendingView: null }),
-}));
+		apply(view, mode);
+	};
+	return {
+		view: loadView(),
+		selectedId: null,
+		paletteOpen: false,
+		touchOpen: false,
+		replyOpen: false,
+		newPocOpen: false,
+		listIds: [],
+		composerFocus: 0,
+		settingsDirty: false,
+		pendingView: null,
+		pendingMode: 'push',
+		back: [],
+		forward: [],
+		go: (view) => navigate(view, 'push'),
+		goBack: () => {
+			const prev = get().back.at(-1);
+			if (prev) navigate(prev, 'back');
+		},
+		goForward: () => {
+			const next = get().forward[0];
+			if (next) navigate(next, 'forward');
+		},
+		select: (selectedId) => set({ selectedId, touchOpen: false, replyOpen: false }),
+		setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
+		setTouchOpen: (touchOpen) => set({ touchOpen }),
+		setReplyOpen: (replyOpen) => set({ replyOpen }),
+		setNewPocOpen: (newPocOpen) => set({ newPocOpen }),
+		setListIds: (listIds) => set({ listIds }),
+		focusComposer: () => set((s) => ({ composerFocus: s.composerFocus + 1 })),
+		setSettingsDirty: (settingsDirty) => set({ settingsDirty }),
+		confirmLeaveSettings: () => {
+			const { pendingView, pendingMode } = get();
+			if (!pendingView) return;
+			set({ settingsDirty: false });
+			apply(pendingView, pendingMode);
+		},
+		cancelLeaveSettings: () => set({ pendingView: null, pendingMode: 'push' }),
+	};
+});
 
 export const sameView = (a: View, b: View) =>
 	a.kind === b.kind &&
 	(a.kind !== 'poc' || (b.kind === 'poc' && a.id === b.id)) &&
-	(a.kind !== 'account' || (b.kind === 'account' && a.name.toLowerCase() === b.name.toLowerCase()));
+	(a.kind !== 'account' || (b.kind === 'account' && a.name.toLowerCase() === b.name.toLowerCase())) &&
+	(a.kind !== 'partner' || (b.kind === 'partner' && a.name.toLowerCase() === b.name.toLowerCase()));

@@ -8,6 +8,10 @@ import type {
 	AccountSummary,
 	Activity,
 	AgendaData,
+	HubspotPartner,
+	PartnerDeal,
+	PartnerDetail,
+	PartnerSummary,
 	BackupEntry,
 	Counts,
 	HolidayPlaces,
@@ -81,6 +85,26 @@ export const useDocuments = (pocId: number, enabled = true) =>
 export const useStalePocs = () => useQuery({ queryKey: ['stale-pocs'], queryFn: () => api<StalePoc[]>('/pocs/stale') });
 export const useStaleDeals = () => useQuery({ queryKey: ['stale-deals'], queryFn: () => api<StaleDeal[]>('/deals/stale') });
 export const useAccounts = () => useQuery({ queryKey: ['accounts'], queryFn: () => api<AccountSummary[]>('/accounts') });
+export const usePartners = () => useQuery({ queryKey: ['partners'], queryFn: () => api<PartnerSummary[]>('/partners') });
+export const usePartner = (name: string) =>
+	useQuery({ queryKey: ['partner', name], queryFn: () => api<PartnerDetail>(`/partners/${encodeURIComponent(name)}`), retry: false });
+/** Deals de HubSpot del partner (en vivo). Clave aparte de 'partner' para no repetir la llamada con cada cambio. */
+export const usePartnerDeals = (name: string, value: string | null) =>
+	useQuery({
+		queryKey: ['hubspot-partner-deals', value],
+		queryFn: () => api<PartnerDeal[]>(`/partners/${encodeURIComponent(name)}/deals`),
+		enabled: !!value,
+		retry: false,
+		staleTime: 5 * 60_000,
+	});
+export const useHubspotPartners = (enabled: boolean) =>
+	useQuery({
+		queryKey: ['hubspot-partners'],
+		queryFn: () => api<HubspotPartner[]>('/hubspot/partners'),
+		enabled,
+		retry: false,
+		staleTime: 5 * 60_000,
+	});
 export const useUpcomingHolidays = (days = 7) =>
 	useQuery({ queryKey: ['holidays-upcoming', days], queryFn: () => api<UpcomingHolidays>(`/holidays/upcoming?days=${days}`) });
 export const useItemDaysOff = (id: number, enabled = true) =>
@@ -224,6 +248,21 @@ export function useActions() {
 			addLink: (pocId: number, url: string, title?: string) => post<PocDocument>(`/pocs/${pocId}/links`, { url, title }),
 			deleteDocument: (pocId: number, name: string) =>
 				run(api(`/pocs/${pocId}/documents/${encodeURIComponent(name)}`, { method: 'DELETE' })),
+			createAccount: (data: { name: string; hubspot?: string }) => post<AccountSummary>('/accounts', data),
+			renameAccount: (name: string, next: string, merge = false) =>
+				run(api<AccountSummary>(`/accounts/${encodeURIComponent(name)}/name`, { method: 'PUT', body: { name: next, merge } })),
+			deleteAccount: (name: string) => run(api(`/accounts/${encodeURIComponent(name)}`, { method: 'DELETE' })),
+			createPartner: (data: { name: string; hubspot_value?: string | null; aliases?: string[] | string }) =>
+				post<PartnerDetail>('/partners', data),
+			updatePartner: (
+				name: string,
+				data: Partial<Pick<PartnerSummary, 'name' | 'hubspot_value' | 'website' | 'notes'>> & { aliases?: string[] | string; hubspot?: string | null },
+			) => run(api<PartnerDetail>(`/partners/${encodeURIComponent(name)}`, { method: 'PATCH', body: data })),
+			linkPartnerAccount: (name: string, account: string) =>
+				post<PartnerDetail>(`/partners/${encodeURIComponent(name)}/accounts`, { account }),
+			unlinkPartnerAccount: (name: string, account: string) =>
+				run(api<PartnerDetail>(`/partners/${encodeURIComponent(name)}/accounts/${encodeURIComponent(account)}`, { method: 'DELETE' })),
+			deletePartner: (name: string) => run(api(`/partners/${encodeURIComponent(name)}`, { method: 'DELETE' })),
 			setAccountHubspot: (name: string, hubspot: string | null) =>
 				run(api(`/accounts/${encodeURIComponent(name)}/hubspot`, { method: 'PUT', body: { hubspot } })),
 			/** Marca o desmarca que hay un deal abierto con la cuenta. */

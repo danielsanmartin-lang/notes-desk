@@ -486,6 +486,76 @@ export interface AccountSummary {
 	location: AccountLocation;
 	location_source: 'account' | 'poc' | 'default';
 	location_label: string;
+	/** Creada a mano desde Cuentas (sale aunque no tenga nada). */
+	manual: boolean;
+}
+
+export interface PartnerSummary {
+	key: string;
+	name: string;
+	/** Guardado en Partners; si no, solo sale porque alguna PoC o RFP lo nombra. */
+	saved: boolean;
+	aliases: string[];
+	/** Su valor en «Partner (Primary/Secondary)» de los deals de HubSpot. */
+	hubspot_value: string | null;
+	hubspot_company_id: string | null;
+	hubspot_url: string | null;
+	website: string | null;
+	notes: string | null;
+	pocs: Pick<Poc, 'id' | 'kind' | 'name' | 'color' | 'status' | 'company'>[];
+	accounts: { key: string; name: string; via: PartnerVia[] }[];
+	/** Tareas y entradas del historial que lo nombran. */
+	mentions: { items: number; notes: number };
+	open_pocs: number;
+	open_rfps: number;
+	won: number;
+	lost: number;
+	/** Desde cuándo espera respuesta del partner lo más antiguo. */
+	waiting_since: string | null;
+	last_activity_at: string | null;
+}
+
+/** Por qué una cuenta va con un partner: por una PoC o RFP suya, puesta a mano o porque lo nombran sus tareas o notas. */
+export type PartnerVia = 'poc' | 'manual' | 'mention';
+
+export interface PartnerDetail extends Omit<PartnerSummary, 'pocs' | 'accounts'> {
+	pocs: Poc[];
+	accounts: (AccountSummary & { partner_via: PartnerVia[] })[];
+	contacts: { name: string; email: string | null; role: string | null; pocs: { id: number; name: string; kind: PocKind }[] }[];
+	partner_items: Item[];
+	/** Tareas abiertas que lo nombran (fuera de las que esperan al partner). */
+	mentioned_items: Item[];
+	/** Entradas del historial que lo nombran. */
+	activity: Activity[];
+}
+
+export interface PartnerStats {
+	key: string;
+	name: string;
+	total: number;
+	open: number;
+	won: number;
+	lost: number;
+	win_rate: number | null;
+	won_amounts: MoneySum[];
+	open_amounts: MoneySum[];
+}
+
+export interface PartnerDeal extends HubspotDeal {
+	role: 'primary' | 'secondary';
+	mine: boolean;
+	/** Empresa asociada al deal en HubSpot. */
+	company: { id: string; name: string | null; url: string | null } | null;
+	closed: boolean;
+	won: boolean;
+	poc: { id: number; kind: PocKind } | null;
+}
+
+export interface HubspotPartner {
+	value: string;
+	deals: number;
+	mine: number;
+	saved: boolean;
 }
 
 export interface AccountDetail extends AccountSummary {
@@ -501,6 +571,8 @@ export interface AccountDetail extends AccountSummary {
 		partner: string | null;
 		tasks: number;
 	}[];
+	/** Partners con los que trabaja. */
+	partners: { key: string; name: string; saved: boolean; via: PartnerVia[] }[];
 	activity: Activity[];
 	stats: { touches_30d: number; replies_30d: number; avg_response_days: number | null };
 }
@@ -566,6 +638,8 @@ export interface Stats {
 		submitted_amounts: MoneySum[];
 		won_amounts: MoneySum[];
 	};
+	/** Resultados por partner (PoCs y RFPs). */
+	partners: PartnerStats[];
 }
 
 export interface BackupEntry {
@@ -650,6 +724,8 @@ export interface Suggestions {
 	contacts: { value: string; company: string | null }[];
 	owners: string[];
 	partners: string[];
+	/** Formas de nombrar a cada partner (en minúsculas y sin acentos), para detectarlo al escribir. */
+	partner_terms: { term: string; name: string }[];
 }
 
 export interface Meta {
@@ -764,6 +840,7 @@ export interface SearchResult {
 	items: Item[];
 	pocs: Poc[];
 	accounts: string[];
+	partners: string[];
 	plan_hits: SearchPlanHit[];
 	blockers: SearchBlockerHit[];
 	notes: SearchNoteHit[];

@@ -52,6 +52,7 @@ function exportStatsCsv(s: Stats) {
 		...s.presales.by_owner.map((o) => ['PoCs por owner', o.owner, o.active, o.paused, o.finished, o.total]),
 		...s.presales.blockers.by_owner.map((b) => ['Bloqueos', BLOCKER_OWNER_LABEL[b.owner], b.open, b.resolved, b.total, b.avg_days]),
 		['RFPs', 'Resumen', s.rfps.preparing, s.rfps.submitted, s.rfps.won, s.rfps.lost],
+		...s.partners.map((p) => ['Partners (en curso, ganadas, perdidas, % éxito)', p.name, p.open, p.won, p.lost, p.win_rate ?? '']),
 	];
 	const csv = '\uFEFF' + rows.map((r) => r.map(csvCell).join(',')).join('\n');
 	const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
@@ -490,6 +491,47 @@ export function StatsView() {
 								</span>
 							)}
 						</div>
+
+						<h2 className="pt-4 font-display text-[16px] font-semibold">Partners</h2>
+						<ChartCard
+							title="Resultados por partner"
+							subtitle="PoCs y RFPs con partner. Éxito = ganadas sobre resueltas; las RFPs descartadas no cuentan"
+						>
+							{s.partners.length ? (
+								<table className="w-full text-[12.5px]">
+									<thead>
+										<tr className="text-left text-[11px] text-fg-3">
+											<th className="pb-1.5 font-medium">Partner</th>
+											<th className="pb-1.5 text-right font-medium">En curso</th>
+											<th className="pb-1.5 text-right font-medium">Ganadas</th>
+											<th className="pb-1.5 text-right font-medium">Perdidas</th>
+											<th className="pb-1.5 text-right font-medium">Éxito</th>
+											<th className="pb-1.5 text-right font-medium">Ganado</th>
+											<th className="pb-1.5 text-right font-medium">Importe en curso</th>
+										</tr>
+									</thead>
+									<tbody>
+										{s.partners.map((p) => (
+											<tr
+												key={p.key}
+												onClick={() => go({ kind: 'partner', name: p.name })}
+												className="cursor-pointer border-t border-line tabular-nums hover:bg-hover"
+											>
+												<td className="py-1.5 font-medium">{p.name}</td>
+												<td className="py-1.5 text-right">{p.open}</td>
+												<td className="py-1.5 text-right">{p.won}</td>
+												<td className="py-1.5 text-right">{p.lost}</td>
+												<td className="py-1.5 text-right">{p.win_rate == null ? '—' : `${p.win_rate}%`}</td>
+												<td className="py-1.5 text-right">{formatSums(p.won_amounts) ?? '—'}</td>
+												<td className="py-1.5 text-right text-fg-2">{formatSums(p.open_amounts) ?? '—'}</td>
+											</tr>
+										))}
+									</tbody>
+								</table>
+							) : (
+								<p className="py-4 text-[12.5px] text-fg-3">Pon el partner en tus PoCs y RFPs para ver aquí cómo va con cada uno.</p>
+							)}
+						</ChartCard>
 					</div>
 				)}
 			</ViewBody>

@@ -1,11 +1,12 @@
 // Vista por cuenta: cada empresa con todo lo suyo (follow-ups, tareas, PoCs, contactos e historial).
-// Las cuentas no se dan de alta: salen de la empresa de cada tarea y de cada PoC.
+// Las cuentas salen solas de la empresa de cada tarea y de cada PoC; también se pueden crear a mano (antes de tener nada).
 
-import { Briefcase, Building2, ChevronRight, ExternalLink, Hand, Hourglass, Link2, Mail, Send, Timer } from 'lucide-react';
+import { Briefcase, Building2, ChevronRight, ExternalLink, Hand, Handshake, Hourglass, Link2, Mail, Plus, Send, Timer, Trash2 } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { daysBetween, formatDay } from '../../shared/dates.js';
 import { fold } from '../../shared/quickparse.js';
 import { useAccount, useAccounts, useActions, useToday } from '../api/hooks';
+import { useQueryClient } from '@tanstack/react-query';
 import type { AccountSummary } from '../api/types';
 import { Chip, EmptyState, PocDot } from '../components/bits';
 import { AccountLocationButton } from '../components/AccountLocation';
@@ -15,9 +16,9 @@ import { Avatar } from '../components/PocDetails';
 import { SearchField } from '../components/SearchField';
 import { DoneSection, Group, TaskList } from '../components/TaskList';
 import { Timeline } from '../components/Timeline';
-import { Button, IconButton, inputClass, Popover, SectionTitle } from '../components/ui';
+import { Button, Confirm, Dialog, IconButton, inputClass, Popover, SectionTitle } from '../components/ui';
 import { openExternal } from '../lib/bridge';
-import { plural } from '../lib/format';
+import { plural, VIA_LABEL } from '../lib/format';
 import { useUI } from '../lib/store';
 import { useListIds, ViewBody, ViewHeader } from './common';
 import { PocCard } from './PocViews';
@@ -38,7 +39,7 @@ function idleText(last: string | null, today: string) {
 	return d === 0 ? 'Movimiento hoy' : d === 1 ? 'Movimiento ayer' : `Último movimiento hace ${d} días`;
 }
 
-function AccountRow({ account, today }: { account: AccountSummary; today: string }) {
+export function AccountRow({ account, today }: { account: AccountSummary; today: string }) {
 	const go = useUI((s) => s.go);
 	return (
 		<button
@@ -100,10 +101,74 @@ function AccountRow({ account, today }: { account: AccountSummary; today: string
 	);
 }
 
+/** Alta de una cuenta a mano: nombre y, si quieres, su empresa en HubSpot. Al crearla se abre su ficha. */
+export function NewAccountDialog({ open, onOpenChange, initialName = '' }: { open: boolean; onOpenChange: (o: boolean) => void; initialName?: string }) {
+	const a = useActions();
+	const go = useUI((s) => s.go);
+	const [name, setName] = useState(initialName);
+	const [hubspot, setHubspot] = useState('');
+	const [busy, setBusy] = useState(false);
+	const reset = () => {
+		setName(initialName);
+		setHubspot('');
+	};
+	const submit = async () => {
+		if (!name.trim() || busy) return;
+		setBusy(true);
+		try {
+			const acc = await a.createAccount({ name: name.trim(), ...(hubspot.trim() ? { hubspot: hubspot.trim() } : {}) });
+			onOpenChange(false);
+			reset();
+			go({ kind: 'account', name: acc.name });
+		} catch {
+			// El error ya sale en un toast.
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<Dialog
+			open={open}
+			onOpenChange={(o) => {
+				if (o) setName(initialName);
+				onOpenChange(o);
+			}}
+			title="Nueva cuenta"
+			description="Para tenerla antes de su primera tarea o PoC. Lo demás (ubicación, deal), en su ficha."
+		>
+			<form
+				className="space-y-3"
+				onSubmit={(e) => {
+					e.preventDefault();
+					submit();
+				}}
+			>
+				<label className="block">
+					<span className="mb-1 block text-[12px] font-medium text-fg-2">Nombre</span>
+					<input autoFocus value={name} onChange={(e) => setName(e.target.value)} list="zd-companies" placeholder="Empresa" className={inputClass} />
+				</label>
+				<label className="block">
+					<span className="mb-1 block text-[12px] font-medium text-fg-2">Empresa en HubSpot (opcional)</span>
+					<input value={hubspot} onChange={(e) => setHubspot(e.target.value)} placeholder="Enlace de la empresa o su ID" className={inputClass} />
+				</label>
+				<div className="flex justify-end gap-2 pt-1">
+					<Button type="button" onClick={() => onOpenChange(false)}>
+						Cancelar
+					</Button>
+					<Button type="submit" variant="primary" disabled={!name.trim() || busy}>
+						Crear cuenta
+					</Button>
+				</div>
+			</form>
+		</Dialog>
+	);
+}
+
 export function AccountsView() {
 	const today = useToday();
 	const { data: accounts = [], isLoading } = useAccounts();
 	const [q, setQ] = useState('');
+	const [creating, setCreating] = useState(false);
 	useListIds([]);
 	const shown = useMemo(() => {
 		const fq = fold(q.trim());
@@ -121,12 +186,21 @@ export function AccountsView() {
 				subtitle={
 					isLoading ? ' ' : `${plural(accounts.length, 'cuenta', 'cuentas')} · ${accounts.filter((a) => openCount(a) > 0).length} con algo abierto`
 				}
-				right={<SearchField value={q} onChange={setQ} placeholder="Filtrar cuentas…" className="w-52 focus-within:w-68" />}
+				right={
+					<>
+						<SearchField value={q} onChange={setQ} placeholder="Filtrar cuentas…" className="w-52 focus-within:w-68" />
+						<Button variant="primary" icon={<Plus className="size-3.5" />} onClick={() => setCreating(true)}>
+							Nueva cuenta
+						</Button>
+					</>
+				}
 			/>
+			<NewAccountDialog open={creating} onOpenChange={setCreating} initialName={shown.length ? '' : q.trim()} />
 			<ViewBody>
 				{!isLoading && !accounts.length && (
 					<EmptyState icon={<Building2 />} title="Todavía no hay cuentas">
-						Las cuentas salen solas: cada vez que pones la empresa en una tarea o creas una PoC, aparece aquí con todo lo suyo.
+						Las cuentas salen solas: cada vez que pones la empresa en una tarea o creas una PoC, aparece aquí con todo lo suyo. También
+						puedes crear una con «Nueva cuenta».
 					</EmptyState>
 				)}
 				{active.length > 0 && (
@@ -143,7 +217,14 @@ export function AccountsView() {
 						))}
 					</Group>
 				)}
-				{accounts.length > 0 && !shown.length && <div className="px-3 py-6 text-[13px] text-fg-3">Ninguna cuenta coincide con «{q}».</div>}
+				{accounts.length > 0 && !shown.length && (
+					<div className="flex items-center gap-3 px-3 py-6 text-[13px] text-fg-3">
+						Ninguna cuenta coincide con «{q}».
+						<Button size="xs" variant="soft" icon={<Plus className="size-3" />} onClick={() => setCreating(true)}>
+							Crear «{q.trim()}»
+						</Button>
+					</div>
+				)}
 			</ViewBody>
 		</>
 	);
@@ -226,8 +307,97 @@ function AccountHubspot({ name, url }: { name: string; url: string | null }) {
 	);
 }
 
+/**
+ * Nombre de la cuenta, editable en la cabecera (clic, escribir, ↩). Cambia en todas sus tareas, PoCs y notas. Si ya
+ * hay otra cuenta con ese nombre, pregunta antes de juntarlas.
+ */
+function AccountName({ name }: { name: string }) {
+	const a = useActions();
+	const go = useUI((s) => s.go);
+	const qc = useQueryClient();
+	const [draft, setDraft] = useState(name);
+	const [merge, setMerge] = useState<string | null>(null);
+	const rename = async (next: string, withMerge = false) => {
+		try {
+			const acc = await a.renameAccount(name, next, withMerge);
+			go({ kind: 'account', name: acc.name });
+		} catch {
+			setDraft(name);
+		}
+	};
+	const commit = () => {
+		const next = draft.trim();
+		if (!next || next === name) return setDraft(name);
+		const other = (qc.getQueryData<AccountSummary[]>(['accounts']) ?? []).find((x) => x.key === fold(next).trim() && x.key !== fold(name).trim());
+		if (other) setMerge(other.name);
+		else rename(next);
+	};
+	return (
+		<>
+			<input
+				value={draft}
+				onChange={(e) => setDraft(e.target.value)}
+				onBlur={commit}
+				onKeyDown={(e) => {
+					if (e.key === 'Enter') {
+						// Sin preventDefault, la misma pulsación activaría el botón del aviso de juntar cuentas.
+						e.preventDefault();
+						(e.target as HTMLInputElement).blur();
+					}
+					if (e.key === 'Escape') {
+						setDraft(name);
+						setTimeout(() => (e.target as HTMLInputElement).blur());
+					}
+				}}
+				title="Clic para cambiar el nombre"
+				aria-label="Nombre de la cuenta"
+				className="no-drag -mx-1.5 w-full min-w-0 rounded-lg bg-transparent px-1.5 font-display text-[26px] leading-8 font-bold tracking-tight outline-none hover:bg-hover focus:bg-hover"
+			/>
+			<Confirm
+				open={!!merge}
+				onOpenChange={(o) => {
+					if (!o) {
+						setMerge(null);
+						setDraft(name);
+					}
+				}}
+				title={`¿Juntar con ${merge}?`}
+				description={`Ya hay una cuenta que se llama ${merge}. Todo lo de ${name} (tareas, PoCs, notas) pasará a ella y quedará una sola cuenta.`}
+				confirm="Juntar cuentas"
+				onConfirm={() => rename(draft.trim(), true)}
+			/>
+		</>
+	);
+}
+
+/** Quitar una cuenta creada a mano mientras no tenga nada (las demás se van solas al quedarse sin tareas). */
+function RemoveAccountButton({ name }: { name: string }) {
+	const a = useActions();
+	const go = useUI((s) => s.go);
+	const [open, setOpen] = useState(false);
+	return (
+		<>
+			<IconButton label="Quitar cuenta" onClick={() => setOpen(true)}>
+				<Trash2 className="size-3.5" />
+			</IconButton>
+			<Confirm
+				open={open}
+				onOpenChange={setOpen}
+				title={`¿Quitar ${name}?`}
+				description="Todavía no tiene tareas, PoCs ni notas. Se borran su enlace de HubSpot y su ubicación."
+				confirm="Quitar cuenta"
+				onConfirm={async () => {
+					await a.deleteAccount(name);
+					go({ kind: 'accounts' });
+				}}
+			/>
+		</>
+	);
+}
+
 export function AccountView({ name }: { name: string }) {
 	const today = useToday();
+	const go = useUI((s) => s.go);
 	const { data, isError } = useAccount(name);
 	useListIds((data?.open ?? []).map((i) => i.id));
 
@@ -255,7 +425,7 @@ export function AccountView({ name }: { name: string }) {
 		<>
 			<ViewHeader
 				icon={<Avatar name={data.name} color={accountColor(data.name)} size={32} />}
-				title={data.name}
+				title={<AccountName key={data.name} name={data.name} />}
 				subtitle={idleText(data.last_activity_at, today)}
 				right={
 					<div className="flex items-center gap-3">
@@ -265,6 +435,9 @@ export function AccountView({ name }: { name: string }) {
 						</div>
 						<AccountLocationButton account={data} />
 						<AccountHubspot name={data.name} url={data.hubspot_url} />
+						{data.manual && !data.pocs.length && !data.open.length && !data.done.length && !data.activity.length && (
+							<RemoveAccountButton name={data.name} />
+						)}
 					</div>
 				}
 			/>
@@ -280,6 +453,23 @@ export function AccountView({ name }: { name: string }) {
 						hint={data.stats.avg_response_days == null ? 'sin respuestas todavía' : 'de media'}
 					/>
 				</div>
+
+				{data.partners.length > 0 && (
+					<div className="-mt-1 mb-4 flex flex-wrap items-center gap-1.5 px-1 text-[12px] text-fg-3">
+						<Handshake className="size-3.5" /> Trabaja con
+						{data.partners.map((p) => (
+							<button
+								key={p.key}
+								type="button"
+								onClick={() => go({ kind: 'partner', name: p.name })}
+								title={p.via.map((v) => VIA_LABEL[v]).join(' · ')}
+								className="inline-flex h-6 items-center rounded-md bg-ok-soft px-2 text-[12px] font-medium text-ok hover:brightness-95"
+							>
+								{p.name}
+							</button>
+						))}
+					</div>
+				)}
 
 				<Composer defaults={{ category: 'followup', company: data.name }} placeholder={`Nuevo follow-up o tarea para ${data.name}…`} />
 

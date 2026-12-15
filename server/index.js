@@ -193,10 +193,35 @@ export function startServer({ repo, documents = null, releases = null, backups =
 	});
 
 	r.get('/accounts', (req, res) => res.json(repo.listAccounts()));
+	r.post('/accounts', (req, res) => res.status(201).json(repo.createAccount(req.body ?? {})));
+	r.delete('/accounts/:name', (req, res) => res.json(repo.deleteAccount(req.params.name)));
+	r.put('/accounts/:name/name', (req, res) => res.json(repo.renameAccount(req.params.name, req.body ?? {})));
 	r.get('/accounts/:name', (req, res) => res.json(repo.getAccount(req.params.name)));
 	r.put('/accounts/:name/hubspot', (req, res) => res.json(repo.setAccountHubspot(req.params.name, req.body?.hubspot)));
 	r.put('/accounts/:name/deal', (req, res) => res.json(repo.setAccountDeal(req.params.name, !!req.body?.open)));
 	r.put('/accounts/:name/location', (req, res) => res.json(repo.setAccountLocation(req.params.name, req.body ?? {})));
+	r.get('/partners', (req, res) => res.json(repo.listPartners()));
+	r.post('/partners', (req, res) => res.status(201).json(repo.createPartner(req.body ?? {})));
+	r.get('/partners/:name', (req, res) => res.json(repo.getPartner(req.params.name)));
+	r.patch('/partners/:name', (req, res) => res.json(repo.updatePartner(req.params.name, req.body ?? {})));
+	r.delete('/partners/:name', (req, res) => res.json(repo.deletePartner(req.params.name)));
+	r.post('/partners/:name/accounts', (req, res) => res.json(repo.linkPartnerAccount(req.params.name, req.body?.account)));
+	r.delete('/partners/:name/accounts/:account', (req, res) => res.json(repo.unlinkPartnerAccount(req.params.name, req.params.account)));
+	// Deals de HubSpot del partner (por su valor en HubSpot), con la PoC o RFP local que lo sigue, si hay.
+	r.get('/partners/:name/deals', async (req, res) => {
+		const p = repo.getPartner(req.params.name);
+		if (!p.hubspot_value) return res.json([]);
+		const s = repo.getSettings();
+		const deals = await hubspot.partnerDeals(p.hubspot_value, await portalId(), { ownerId: s.hubspot_owner_id, stages: s.hubspot_stages });
+		const byDeal = new Map(repo.listPocs().filter((x) => x.hubspot_deal_id).map((x) => [String(x.hubspot_deal_id), x]));
+		res.json(deals.map((d) => ({ ...d, poc: byDeal.has(d.id) ? { id: byDeal.get(d.id).id, kind: byDeal.get(d.id).kind } : null })));
+	});
+	// Partners de HubSpot por número de deals, marcando los que ya están en Partners.
+	r.get('/hubspot/partners', async (req, res) => {
+		const ranking = await hubspot.partnerRanking({ ownerId: repo.getSettings().hubspot_owner_id });
+		const saved = new Set(repo.listPartners().filter((p) => p.saved).map((p) => p.key));
+		res.json(ranking.map((x) => ({ ...x, saved: saved.has(repo.partnerKeyOf(x.value)) })));
+	});
 	r.get('/holidays/places', (req, res) => res.json(holidays.places()));
 	r.get('/holidays/upcoming', (req, res) => res.json(repo.upcomingHolidays(req.query.days)));
 	r.post('/accounts/:name/deal-snooze', (req, res) => res.json(repo.snoozeStaleDeal(req.params.name, req.body?.until ?? null)));

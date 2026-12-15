@@ -23,6 +23,7 @@ import { APPEARANCES, THEME_IDS } from '../shared/themes.js';
 import { createAgenda } from './agenda.js';
 import { calendarFor, cleanCustomHolidays, commonHolidayName, isValidRegion, locationLabel, normalizeLocation } from './holidays.js';
 import { createBlockers } from './poc-blockers.js';
+import { createPartners } from './partners.js';
 import { createPocPlans } from './poc-plan.js';
 import { createStats } from './stats.js';
 
@@ -216,6 +217,29 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 		ACTIVE_POC,
 		OPEN,
 		HAS_OPEN_SUBS,
+	});
+
+	const partnersMod = createPartners({
+		db,
+		ts,
+		fold,
+		bad,
+		notFound,
+		HttpError,
+		emptyToNull,
+		listPocs,
+		listAccounts,
+		accountNames,
+		createAccount,
+		ITEM_SELECT,
+		VISIBLE,
+		OPEN,
+		itemOut,
+		withSubs,
+		getSettings,
+		setSettings,
+		parseHubspotCompanyRef,
+		companyUrl,
 	});
 
 	// ── Ajustes ────────────────────────────────────────────────────────────────
@@ -568,7 +592,8 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 		company = item_id ? null : (emptyToNull(company)?.slice(0, 200) ?? null);
 		if (item_id) requireItem(item_id);
 		else if (poc_id) requirePoc(poc_id);
-		else if (!company) throw bad('Falta la empresa, la tarea o la PoC de la nota');
+		// Sin empresa vale si nombra a un partner: sale en su ficha (como todo lo que lo menciona).
+		else if (!company && !partnersMod.mentionedIn(body)) throw bad('Falta la empresa, la tarea, la PoC o el partner de la nota');
 		const id = logActivity({ item_id, poc_id, company, kind: 'note', body });
 		return activityOut(get('SELECT * FROM activity WHERE id = @id', { id }));
 	}
@@ -1128,7 +1153,7 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 
 	function search(text) {
 		const tokens = fold(text).match(/[\p{L}\p{N}]+/gu) ?? [];
-		if (!tokens.length) return { items: [], pocs: [], accounts: [], plan_hits: [], blockers: [], notes: [], documents: [] };
+		if (!tokens.length) return { items: [], pocs: [], accounts: [], partners: [], plan_hits: [], blockers: [], notes: [], documents: [] };
 		const match = tokens.map((t) => `"${t}"*`).join(' ');
 		const hasAll = (hay) => tokens.every((t) => hay.includes(t));
 		const items = all(
@@ -1147,6 +1172,11 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 			return hasAll(hay);
 		});
 		const accounts = [...accountNames().values()].filter((n) => hasAll(fold(n))).slice(0, 8);
+		const partners = partnersMod
+			.list()
+			.filter((x) => hasAll(fold(`${x.name} ${x.aliases.join(' ')} ${x.hubspot_value ?? ''}`)))
+			.map((x) => x.name)
+			.slice(0, 6);
 
 		const plan_hits = [];
 		for (const r of all(
@@ -1232,7 +1262,7 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 			.filter((n) => hasAll(fold(`${n.body} ${n.poc_name ?? ''} ${n.company ?? ''}`)))
 			.slice(0, 8);
 
-		return { items, pocs, accounts, plan_hits, blockers: blockersFound, notes, documents: [] };
+		return { items, pocs, accounts, partners, plan_hits, blockers: blockersFound, notes, documents: [] };
 	}
 
 	/**
@@ -1298,7 +1328,10 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 		const partners = all(
 			`SELECT partner AS value, COUNT(*) AS n FROM pocs WHERE partner IS NOT NULL GROUP BY lower(partner) ORDER BY n DESC, value`,
 		).map((r) => r.value);
-		return { companies, contacts, owners, partners };
+		// Los guardados en Partners también, aunque ninguna PoC los tenga todavía.
+		const seen = new Set(partners.map((v) => partnersMod.keyOf(v)));
+		for (const r of all('SELECT key, name FROM partners ORDER BY name')) if (!seen.has(r.key)) partners.push(r.name);
+		return { companies, contacts, owners, partners, partner_terms: partnersMod.terms() };
 	}
 
 	// ── Cuentas ────────────────────────────────────────────────────────────────
@@ -1310,7 +1343,8 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 			`SELECT trim(${ACCOUNT_EXPR}) AS acc, COUNT(*) AS n FROM items i LEFT JOIN pocs p ON p.id = i.poc_id
 			 WHERE i.deleted_at IS NULL AND ${ACCOUNT_EXPR} IS NOT NULL GROUP BY acc
 			 UNION ALL SELECT trim(company) AS acc, 1 AS n FROM pocs WHERE company IS NOT NULL
-			 UNION ALL SELECT trim(company) AS acc, 1 AS n FROM activity WHERE company IS NOT NULL`,
+			 UNION ALL SELECT trim(company) AS acc, 1 AS n FROM activity WHERE company IS NOT NULL
+			 UNION ALL SELECT trim(name) AS acc, 1 AS n FROM accounts WHERE manual = 1`,
 		);
 		const spellings = new Map(); // cuenta → (forma de escribirla → veces)
 		for (const r of rows) {
@@ -1357,6 +1391,7 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 					country: null,
 					region: null,
 					city: null,
+					manual: false,
 				});
 			}
 			return acc.get(key);
@@ -1392,9 +1427,10 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 			e.last_activity_at = r.last;
 			e.touches_30d = r.touches;
 		}
-		for (const r of all('SELECT key, hubspot_company_id, hubspot_url, country, region, city FROM accounts')) {
-			const e = acc.get(r.key);
-			if (e) Object.assign(e, pick(r, ['hubspot_company_id', 'hubspot_url', 'country', 'region', 'city']));
+		for (const r of all('SELECT key, manual, hubspot_company_id, hubspot_url, country, region, city FROM accounts')) {
+			// Las creadas a mano salen aunque no tengan nada; las demás filas solo completan cuentas que ya salen.
+			const e = r.manual ? entry(r.key) : acc.get(r.key);
+			if (e) Object.assign(e, pick(r, ['hubspot_company_id', 'hubspot_url', 'country', 'region', 'city']), { manual: !!r.manual });
 		}
 		const locate = accountLocator();
 		for (const e of acc.values()) {
@@ -1460,6 +1496,7 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 			open,
 			done,
 			pocs,
+			partners: partnersMod.forAccount(summary.name),
 			contacts: [...contacts.values()],
 			activity: activity.map(activityOut),
 			stats: {
@@ -1492,6 +1529,105 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 			{ key, name: summary.name, id: ref.companyId, url, t: ts() },
 		);
 		return { ...summary, hubspot_company_id: ref.companyId, hubspot_url: url };
+	}
+
+	/**
+	 * Da de alta una cuenta a mano (para tenerla antes de su primera tarea o PoC). Opcional: su empresa en HubSpot.
+	 * Si ya sale en Cuentas (con cualquier forma de escribirla) no se duplica: error 409.
+	 */
+	function createAccount(input = {}) {
+		const name = emptyToNull(input.name)?.slice(0, 120);
+		if (!name) throw bad('Ponle nombre a la cuenta');
+		const key = fold(name).trim();
+		if (accountNames().has(key)) throw new HttpError(409, `${accountNames().get(key)} ya está en Cuentas`);
+		run(
+			`INSERT INTO accounts (key, name, manual, updated_at) VALUES (@key, @name, 1, @t)
+			 ON CONFLICT (key) DO UPDATE SET name = excluded.name, manual = 1, updated_at = excluded.updated_at`,
+			{ key, name, t: ts() },
+		);
+		if (emptyToNull(input.hubspot)) setAccountHubspot(name, input.hubspot);
+		return listAccounts().find((x) => x.key === key);
+	}
+
+	/**
+	 * Quita una cuenta creada a mano. Solo si no tiene nada (tareas, PoCs, notas): las que salen solas no se borran,
+	 * se van cuando ya no hay nada con su nombre.
+	 */
+	function deleteAccount(name) {
+		const key = fold(name).trim();
+		const row = get('SELECT manual FROM accounts WHERE key = @key', { key });
+		if (!row?.manual) throw bad('Solo se pueden quitar las cuentas creadas a mano');
+		const used =
+			get(
+				`SELECT 1 AS x FROM items i LEFT JOIN pocs p ON p.id = i.poc_id WHERE i.deleted_at IS NULL AND trim(fold(${ACCOUNT_EXPR})) = @key
+				 UNION ALL SELECT 1 FROM pocs WHERE trim(fold(company)) = @key
+				 UNION ALL SELECT 1 FROM activity WHERE trim(fold(company)) = @key LIMIT 1`,
+				{ key },
+			) != null;
+		if (used) throw bad('Esta cuenta ya tiene tareas, PoCs o notas: no se puede quitar');
+		run('DELETE FROM accounts WHERE key = @key', { key });
+		run('DELETE FROM partner_accounts WHERE account_key = @key', { key });
+		run('DELETE FROM account_deals WHERE key = @key', { key });
+		return { ok: true };
+	}
+
+	/**
+	 * Cambia el nombre de una cuenta: en sus tareas, PoCs, RFPs y notas, y en sus datos (HubSpot, ubicación, deal).
+	 * Si ya hay otra cuenta con el nombre nuevo, hace falta merge = true y las dos quedan en una (los datos de la
+	 * de destino ganan; los que le falten se toman de la renombrada).
+	 */
+	function renameAccount(name, input = {}) {
+		const key = fold(name).trim();
+		const names = accountNames();
+		if (!names.has(key)) throw notFound('La cuenta');
+		const next = emptyToNull(input.name)?.slice(0, 120);
+		if (!next) throw bad('Ponle nombre a la cuenta');
+		const nextKey = fold(next).trim();
+		const merging = nextKey !== key && names.has(nextKey);
+		if (merging && !input.merge) throw new HttpError(409, `Ya hay una cuenta que se llama ${names.get(nextKey)}`);
+		const finalName = merging ? names.get(nextKey) : next;
+		const p = { key, name: finalName, nextKey, t: ts() };
+		db.transaction(() => {
+			run(`UPDATE items SET company = @name WHERE company IS NOT NULL AND trim(fold(company)) = @key`, p);
+			run(`UPDATE pocs SET company = @name WHERE company IS NOT NULL AND trim(fold(company)) = @key`, p);
+			run(`UPDATE activity SET company = @name WHERE company IS NOT NULL AND trim(fold(company)) = @key`, p);
+			const from = get('SELECT * FROM accounts WHERE key = @key', p);
+			const to = nextKey !== key ? get('SELECT * FROM accounts WHERE key = @nextKey', p) : null;
+			if (from && to) {
+				const fill = (k) => to[k] ?? from[k];
+				run(
+					`UPDATE accounts SET hubspot_company_id = @hid, hubspot_url = @hurl, country = @country, region = @region, city = @city,
+					   manual = @manual, updated_at = @t WHERE key = @nextKey`,
+					{
+						...p,
+						hid: fill('hubspot_company_id'),
+						hurl: fill('hubspot_url'),
+						country: fill('country'),
+						region: to.country ? to.region : from.region,
+						city: to.country || to.city ? to.city : from.city,
+						manual: to.manual || from.manual ? 1 : 0,
+					},
+				);
+				run('DELETE FROM accounts WHERE key = @key', p);
+			} else if (from) {
+				run('UPDATE accounts SET key = @nextKey, name = @name, updated_at = @t WHERE key = @key', p);
+			}
+			if (to && !from) run('UPDATE accounts SET name = @name WHERE key = @nextKey', p);
+			if (nextKey !== key) {
+				run('UPDATE OR IGNORE partner_accounts SET account_key = @nextKey, account_name = @name WHERE account_key = @key', p);
+				run('DELETE FROM partner_accounts WHERE account_key = @key', p);
+			}
+			run('UPDATE partner_accounts SET account_name = @name WHERE account_key = @nextKey', p);
+			const deal = get('SELECT * FROM account_deals WHERE key = @key', p);
+			const dealTo = nextKey !== key ? get('SELECT * FROM account_deals WHERE key = @nextKey', p) : null;
+			if (deal && dealTo) {
+				run('UPDATE account_deals SET opened_at = min(opened_at, @o) WHERE key = @nextKey', { ...p, o: deal.opened_at });
+				run('DELETE FROM account_deals WHERE key = @key', p);
+			} else if (deal) {
+				run('UPDATE account_deals SET key = @nextKey, name = @name WHERE key = @key', p);
+			}
+		})();
+		return listAccounts().find((x) => x.key === nextKey);
 	}
 
 	// ── Ubicación y festivos ───────────────────────────────────────────────────
@@ -1992,13 +2128,27 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 		setAccountHubspot,
 		setAccountDeal,
 		setAccountLocation,
+		createAccount,
+		deleteAccount,
+		renameAccount,
+		listPartners: partnersMod.list,
+		getPartner: partnersMod.get,
+		createPartner: partnersMod.create,
+		updatePartner: partnersMod.update,
+		deletePartner: partnersMod.remove,
+		partnerKeyOf: partnersMod.keyOf,
+		linkPartnerAccount: partnersMod.linkAccount,
+		unlinkPartnerAccount: partnersMod.unlinkAccount,
 		itemDaysOff,
 		myDayOff,
 		holidayHeadsUp,
 		upcomingHolidays,
 		staleDeals,
 		snoozeStaleDeal,
-		stats: statsMod.stats,
+		stats: (weeks, region) => ({
+			...statsMod.stats(weeks, region),
+			partners: partnersMod.stats(region === 'iberia' || region === 'latam' ? region : null),
+		}),
 		applyHubspotDeal,
 		listWeeks,
 		getWeek,

@@ -5,6 +5,7 @@ import {
 	BarChart3,
 	Building2,
 	CalendarDays,
+	ChevronLeft,
 	ChevronRight,
 	FlaskConical,
 	History,
@@ -19,6 +20,7 @@ import {
 	Sun,
 	Trash2,
 	Trophy,
+	Handshake,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useState, type ReactNode } from 'react';
@@ -214,6 +216,12 @@ export function Sidebar() {
 	const { data: c } = useCounts();
 	const update = useUpdate();
 	const setPaletteOpen = useUI((s) => s.setPaletteOpen);
+	const canBack = useUI((s) => s.back.length > 0);
+	const canForward = useUI((s) => s.forward.length > 0);
+	const goBack = useUI((s) => s.goBack);
+	const goForward = useUI((s) => s.goForward);
+	const navBtn =
+		'inline-flex size-7.5 shrink-0 items-center justify-center rounded-lg text-fg-2 transition-colors hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-35';
 
 	return (
 		<nav className="sidebar-surface flex h-full w-[232px] shrink-0 flex-col border-r border-line bg-sidebar">
@@ -222,15 +230,21 @@ export function Sidebar() {
 				<span className="font-display text-[13px] font-semibold tracking-tight">Notes Desk</span>
 			</div>
 
-			<div className="px-3 pb-2">
+			<div className="flex items-center gap-0.5 px-3 pb-2">
 				<button
 					type="button"
 					onClick={() => setPaletteOpen(true)}
-					className="flex h-7.5 w-full items-center gap-2 rounded-lg bg-hover px-2 text-[12.5px] text-fg-3 transition-colors hover:text-fg-2"
+					className="mr-1 flex h-7.5 min-w-0 flex-1 items-center gap-2 rounded-lg bg-hover px-2 text-[12.5px] text-fg-3 transition-colors hover:text-fg-2"
 				>
 					<Search className="size-3.5" />
 					<span className="flex-1 text-left">Buscar</span>
 					<Kbd>⌘K</Kbd>
+				</button>
+				<button type="button" onClick={goBack} disabled={!canBack} aria-label="Atrás" title="Atrás (⌘[)" className={navBtn}>
+					<ChevronLeft className="size-4" />
+				</button>
+				<button type="button" onClick={goForward} disabled={!canForward} aria-label="Adelante" title="Adelante (⌘])" className={navBtn}>
+					<ChevronRight className="size-4" />
 				</button>
 			</div>
 
@@ -267,6 +281,7 @@ export function Sidebar() {
 
 				<div className="px-2 pt-4 pb-1 text-[11px] font-semibold tracking-wide text-fg-3 uppercase">Visión general</div>
 				<NavItem view={{ kind: 'accounts' }} icon={<Building2 />} iconClass="text-accent" label="Cuentas" />
+				<NavItem view={{ kind: 'partners' }} icon={<Handshake />} iconClass="text-ok" label="Partners" />
 				<NavItem view={{ kind: 'stats' }} icon={<BarChart3 />} iconClass="text-teal" label="Estadísticas" />
 				<NavItem view={{ kind: 'weeks' }} icon={<Archive />} label="Semanas" />
 			</div>

@@ -1185,7 +1185,9 @@ export function PocView({ id }: { id: number }) {
 					<input
 						{...name}
 						onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-						className="no-drag min-w-0 flex-1 bg-transparent font-display text-[26px] leading-8 font-bold tracking-tight outline-none"
+						title="Clic para cambiar el nombre"
+						aria-label={`Nombre de la ${noun}`}
+						className="no-drag -mx-1.5 min-w-0 flex-1 rounded-lg bg-transparent px-1.5 font-display text-[26px] leading-8 font-bold tracking-tight outline-none hover:bg-hover focus:bg-hover"
 					/>
 					<div className="no-drag flex items-center gap-2">
 						{rfp ? <RfpSubmitPicker poc={poc} today={today} open={submitPicker} onOpenChange={setSubmitPicker} /> : <StatusChip poc={poc} today={today} />}
