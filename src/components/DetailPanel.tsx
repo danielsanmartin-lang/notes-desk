@@ -24,15 +24,15 @@ import {
 	X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useState, type ReactNode } from 'react';
+import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { daysBetween, formatDay } from '../../shared/dates.js';
-import { useActions, useItem, usePocs, useSuggestions, useToday } from '../api/hooks';
-import type { Item } from '../api/types';
+import { useAccount, useActions, useItem, usePocs, useSuggestions, useToday } from '../api/hooks';
+import type { AccountDetail, Activity, Item } from '../api/types';
 import { openExternal } from '../lib/bridge';
 import { CATEGORY_LABEL, cx, daysWaiting, formatMoment, plural } from '../lib/format';
 import { useItemOps } from '../lib/ops';
-import { isOpenPoc, partnerOf } from '../lib/pocs';
+import { isOpenPoc, kindLabel, partnerOf, RFP_STAGE_LABEL, rfpStage } from '../lib/pocs';
 import { useUI } from '../lib/store';
 import { Checkbox, DueChip, PocDot, WaitingChip } from './bits';
 import { DatePicker, ReminderPicker } from './DatePicker';
@@ -46,15 +46,43 @@ export function DetailPanel({ id }: { id: number }) {
 	const select = useUI((s) => s.select);
 	const { data, isError } = useItem(id);
 	const today = useToday();
+	// El ancho que deja el usuario arrastrando el borde vale mientras la ficha siga abierta (aunque cambie de tarea);
+	// al cerrarla se pierde y la siguiente se abre con el ancho estándar.
+	const [width, setWidth] = useState(PANEL_WIDTH);
+	const [resizing, setResizing] = useState(false);
 
-	// El ancho del panel se anima de 0 a 400 px: la columna central se estrecha y se ensancha a la vez,
-	// sin quedarse un hueco que luego se rellena de golpe. El contenido, fijo a 400 px, se desliza encima.
+	const startResize = (e: ReactPointerEvent) => {
+		if (e.button !== 0) return;
+		e.preventDefault();
+		const startX = e.clientX;
+		const startW = width;
+		// Lo que puede crecer sale de la columna central, que nunca baja de MAIN_MIN.
+		const mainWidth = document.querySelector('main')?.getBoundingClientRect().width ?? 0;
+		const max = Math.max(PANEL_WIDTH, Math.min(PANEL_MAX, startW + mainWidth - MAIN_MIN));
+		setResizing(true);
+		document.body.style.cursor = 'col-resize';
+		document.body.style.userSelect = 'none';
+		const move = (ev: PointerEvent) => setWidth(Math.round(Math.min(max, Math.max(PANEL_WIDTH, startW + startX - ev.clientX))));
+		const up = () => {
+			setResizing(false);
+			document.body.style.cursor = '';
+			document.body.style.userSelect = '';
+			window.removeEventListener('pointermove', move);
+			window.removeEventListener('pointerup', up);
+		};
+		window.addEventListener('pointermove', move);
+		window.addEventListener('pointerup', up);
+	};
+
+	// El ancho del panel se anima de 0 a su ancho: la columna central se estrecha y se ensancha a la vez,
+	// sin quedarse un hueco que luego se rellena de golpe. El contenido, de ancho fijo, se desliza encima.
+	// Mientras se arrastra el borde, el ancho sigue al ratón sin animación.
 	return (
 		<motion.aside
 			initial={{ width: 0 }}
-			animate={{ width: PANEL_WIDTH }}
+			animate={{ width }}
 			exit={{ width: 0 }}
-			transition={PANEL_EASE}
+			transition={resizing ? { duration: 0 } : PANEL_EASE}
 			className="h-full shrink-0 overflow-hidden"
 		>
 			<motion.div
@@ -62,9 +90,21 @@ export function DetailPanel({ id }: { id: number }) {
 				animate={{ x: 0, opacity: 1 }}
 				exit={{ x: 24, opacity: 0 }}
 				transition={PANEL_EASE}
-				style={{ width: PANEL_WIDTH }}
-				className="flex h-full flex-col border-l border-line bg-panel"
+				style={{ width }}
+				className="relative flex h-full flex-col border-l border-line bg-panel"
 			>
+				<div
+					role="separator"
+					aria-orientation="vertical"
+					aria-label="Cambiar el ancho de la ficha"
+					title="Arrastra para cambiar el ancho · doble clic para volver al estándar"
+					onPointerDown={startResize}
+					onDoubleClick={() => setWidth(PANEL_WIDTH)}
+					className={cx(
+						'no-drag absolute inset-y-0 left-0 z-20 w-1.5 cursor-col-resize transition-colors hover:bg-accent/40',
+						resizing && 'bg-accent/50',
+					)}
+				/>
 				{isError ? (
 					<div className="p-6 text-[13px] text-fg-2">
 						Esta tarea ya no existe.{' '}
@@ -81,6 +121,9 @@ export function DetailPanel({ id }: { id: number }) {
 }
 
 const PANEL_WIDTH = 400;
+/** Lo más ancha que se puede hacer la ficha, y lo mínimo que se deja a la columna central al ensancharla. */
+const PANEL_MAX = 960;
+const MAIN_MIN = 640;
 const PANEL_EASE = { type: 'tween', duration: 0.26, ease: [0.32, 0.72, 0, 1] } as const;
 
 function Row({ icon, label, children }: { icon: ReactNode; label: string; children: ReactNode }) {
@@ -119,7 +162,6 @@ function DetailBody({
 		const known = sugg?.contacts.find((c) => c.value.toLowerCase() === v.toLowerCase());
 		save({ contact: v, ...(known?.company && !item.company ? { company: known.company } : {}) });
 	});
-	const [noteText, setNoteText] = useState('');
 	const [subText, setSubText] = useState('');
 
 	const done = item.state === 'done';
@@ -129,13 +171,8 @@ function DetailBody({
 	const activePocs = pocs.filter(isOpenPoc);
 	const pocCompany = pocs.find((p) => p.id === item.poc_id)?.company ?? null;
 	const partner = partnerOf(pocs, item);
-	const account = item.company?.trim() || pocCompany?.trim() || null;
-
-	const addNote = async () => {
-		if (!noteText.trim()) return;
-		await a.note(item.id, noteText.trim());
-		setNoteText('');
-	};
+	// En una subtarea sin empresa propia manda la de su tarea madre.
+	const account = item.company?.trim() || item.parent_company?.trim() || pocCompany?.trim() || null;
 
 	const addSub = async () => {
 		if (!subText.trim()) return;
@@ -153,7 +190,9 @@ function DetailBody({
 			<div className="drag flex h-12 shrink-0 items-center gap-2 border-b border-line px-4">
 				<button
 					type="button"
-					onClick={() => go(item.poc_id ? { kind: 'poc', id: item.poc_id } : item.category === 'followup' ? { kind: 'followups' } : { kind: 'tasks' })}
+					onClick={() =>
+						go(item.poc_id ? { kind: 'poc', id: item.poc_id } : item.category === 'followup' ? { kind: 'followups' } : { kind: 'tasks' }, { keepSelection: true })
+					}
 					className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md bg-hover px-2 text-[11.5px] font-medium whitespace-nowrap text-fg-2 hover:text-fg"
 				>
 					{item.poc_name ? (
@@ -352,10 +391,10 @@ function DetailBody({
 					<Row icon={<Building2 />} label="Empresa">
 						<div className="group/company flex items-center">
 							<input {...company} list="zd-companies" placeholder="Añadir empresa" className={fieldClass} />
-							{(item.company ?? item.poc_name) && (
+							{(account ?? item.poc_name) && (
 								<button
 									type="button"
-									onClick={() => go({ kind: 'account', name: item.company ?? pocCompany ?? item.poc_name! })}
+									onClick={() => go({ kind: 'account', name: account ?? item.poc_name! }, { keepSelection: true })}
 									className="ml-1 hidden h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-accent-text group-hover/company:inline-flex hover:bg-accent-soft"
 								>
 									Ver cuenta <ArrowRight className="size-3" />
@@ -466,20 +505,7 @@ function DetailBody({
 				)}
 
 				<div className="mt-5">
-					<SectionTitle>Bitácora</SectionTitle>
-					<input
-						value={noteText}
-						onChange={(e) => setNoteText(e.target.value)}
-						onKeyDown={(e) => e.key === 'Enter' && addNote()}
-						placeholder="Añadir una nota a la bitácora…"
-						className={cx(inputClass, 'mb-3')}
-					/>
-					<Timeline
-						entries={activity}
-						today={today}
-						parentId={item.id}
-						onDelete={(entry) => a.deleteActivity(entry.id)}
-					/>
+					<AccountHistory item={item} account={account} activity={activity} today={today} />
 				</div>
 
 				<div className="mt-4 border-t border-line pt-3 text-[11px] text-fg-3">
@@ -501,32 +527,33 @@ function TypePicker({
 	pocs: { id: number; name: string; color: string | null; kind: 'poc' | 'rfp' }[];
 	onChange: (category: Item['category'], pocId?: number) => void;
 }) {
+	// Sin saltos de línea: «Tarea» y «Follow-up» no encogen y el nombre de la PoC se recorta si no cabe.
 	const seg = (on: boolean) =>
 		cx(
-			'inline-flex h-6.5 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium transition-colors',
+			'inline-flex h-6.5 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium whitespace-nowrap transition-colors',
 			on ? 'bg-raised text-fg shadow-sm' : 'text-fg-3 hover:text-fg-2',
 		);
 	return (
-		<div className="inline-flex gap-0.5 rounded-lg bg-hover p-0.5">
-			<button type="button" onClick={() => item.category !== 'task' && onChange('task')} className={seg(item.category === 'task')}>
+		<div className="inline-flex max-w-full gap-0.5 rounded-lg bg-hover p-0.5">
+			<button type="button" onClick={() => item.category !== 'task' && onChange('task')} className={cx(seg(item.category === 'task'), 'shrink-0')}>
 				Tarea
 			</button>
-			<button type="button" onClick={() => item.category !== 'followup' && onChange('followup')} className={seg(item.category === 'followup')}>
+			<button type="button" onClick={() => item.category !== 'followup' && onChange('followup')} className={cx(seg(item.category === 'followup'), 'shrink-0')}>
 				Follow-up
 			</button>
 			<Menu
 				align="start"
 				trigger={
-					<button type="button" className={seg(item.category === 'poc')}>
+					<button type="button" className={cx(seg(item.category === 'poc'), 'min-w-0')} title={item.category === 'poc' ? (item.poc_name ?? undefined) : undefined}>
 						{item.category === 'poc' ? (
 							<>
-								<PocDot color={item.poc_color} className="size-1.5" />
-								<span className="max-w-28 truncate">{item.poc_name}</span>
+								<PocDot color={item.poc_color} className="size-1.5 shrink-0" />
+								<span className="min-w-0 truncate">{item.poc_name}</span>
 							</>
 						) : (
 							'PoC / RFP'
 						)}
-						<ChevronDown className="size-3" />
+						<ChevronDown className="size-3 shrink-0" />
 					</button>
 				}
 			>
@@ -604,6 +631,137 @@ function SubtaskRow({ item, today }: { item: Item; today: string }) {
 			>
 				<X className="size-3.5" />
 			</button>
+		</div>
+	);
+}
+
+/** Entradas que se ven antes de pulsar «Ver más». */
+const HISTORY_PREVIEW = 8;
+
+const POC_STATUS_LABEL: Record<string, string> = { active: 'en curso', paused: 'en pausa', finished: 'finalizada, pendiente de decisión' };
+
+/**
+ * Historial de la cuenta de la tarea: notas, toques, respuestas y movimientos de todas sus tareas y PoCs, con un
+ * resumen arriba. Las entradas de esta tarea van sin título; las notas que se añaden aquí se guardan en la tarea y
+ * por eso salen también en la cuenta. Sin empresa, se ve solo lo de la tarea.
+ */
+function AccountHistory({ item, account, activity, today }: { item: Item; account: string | null; activity: Activity[]; today: string }) {
+	const a = useActions();
+	const go = useUI((s) => s.go);
+	const { data: acc, isError } = useAccount(account ?? '', !!account);
+	const [noteText, setNoteText] = useState('');
+	const [all, setAll] = useState(false);
+
+	const ofAccount = !!account && !isError;
+	// Mientras llega la cuenta se enseña lo de la tarea, para que el hueco no salte.
+	const entries = ofAccount && acc ? acc.activity : activity;
+	const shown = all ? entries : entries.slice(0, HISTORY_PREVIEW);
+	const mine = (e: Activity) => e.item_id === item.id || e.item_parent_id === item.id;
+
+	const addNote = async () => {
+		if (!noteText.trim()) return;
+		await a.note(item.id, noteText.trim());
+		setNoteText('');
+	};
+
+	return (
+		<>
+			<SectionTitle
+				right={
+					ofAccount ? (
+						<button
+							type="button"
+							onClick={() => go({ kind: 'account', name: account! }, { keepSelection: true })}
+							className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-accent-text hover:bg-accent-soft"
+						>
+							Abrir cuenta <ArrowRight className="size-3" />
+						</button>
+					) : null
+				}
+			>
+				{ofAccount ? (
+					<>
+						Historial de <span className="normal-case">{acc?.name ?? account}</span>
+					</>
+				) : (
+					'Historial'
+				)}
+			</SectionTitle>
+			{ofAccount && acc && <AccountSummary acc={acc} item={item} today={today} />}
+			<input
+				value={noteText}
+				onChange={(e) => setNoteText(e.target.value)}
+				onKeyDown={(e) => e.key === 'Enter' && addNote()}
+				placeholder="Añadir una nota…"
+				title={ofAccount ? 'Se guarda en esta tarea y sale también en el historial de la cuenta' : undefined}
+				className={cx(inputClass, 'mb-3')}
+			/>
+			<Timeline
+				entries={shown}
+				today={today}
+				parentId={item.id}
+				showItem={ofAccount}
+				onDelete={(entry) => a.deleteActivity(entry.id)}
+				canDelete={mine}
+			/>
+			{entries.length > HISTORY_PREVIEW && (
+				<button
+					type="button"
+					onClick={() => setAll(!all)}
+					className="mt-1 inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-fg-2 hover:bg-hover hover:text-fg"
+				>
+					{all ? 'Ver menos' : `Ver más (${entries.length - HISTORY_PREVIEW})`}
+					<ChevronDown className={cx('size-3.5 transition-transform', all && 'rotate-180')} />
+				</button>
+			)}
+			{!account && <div className="mt-1 text-[11.5px] text-fg-3">Añade una empresa para ver aquí el historial de toda la cuenta.</div>}
+		</>
+	);
+}
+
+/** Una línea de contexto: PoCs y RFPs en curso, lo abierto, último toque, última respuesta y lo que tardan. */
+function AccountSummary({ acc, item, today }: { acc: AccountDetail; item: Item; today: string }) {
+	const go = useUI((s) => s.go);
+	const ago = (dt: string | undefined) => {
+		if (!dt) return null;
+		const d = daysBetween(dt.slice(0, 10), today);
+		return d <= 0 ? 'hoy' : d === 1 ? 'ayer' : `hace ${plural(d, 'día', 'días')}`;
+	};
+	const lastTouch = ago(acc.activity.find((e) => e.kind === 'touch')?.occurred_at);
+	const lastReply = ago(acc.activity.find((e) => e.kind === 'reply')?.occurred_at);
+	const mine = acc.open.filter((i) => i.state === 'todo').length;
+	const waiting = acc.open.filter((i) => i.state === 'waiting').length;
+	const pocs = acc.pocs.filter(isOpenPoc);
+	const stats = [
+		acc.open.length ? `${plural(acc.open.length, 'abierta', 'abiertas')} (te toca ${mine} · esperando ${waiting})` : 'Nada abierto',
+		lastTouch && `último toque ${lastTouch}`,
+		lastReply ? `última respuesta ${lastReply}` : 'sin respuestas',
+		acc.stats.avg_response_days != null && `tardan ~${acc.stats.avg_response_days.toLocaleString('es-ES')} d en responder`,
+	].filter(Boolean);
+
+	return (
+		<div className="mb-3 rounded-xl bg-hover px-3 py-2.5 text-[12px] leading-5 text-fg-2">
+			{pocs.length > 0 && (
+				<div className="mb-1 flex flex-wrap gap-1.5">
+					{pocs.map((p) => (
+						<button
+							key={p.id}
+							type="button"
+							onClick={() => go({ kind: 'poc', id: p.id }, { keepSelection: p.id === item.poc_id })}
+							className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-md bg-raised px-2 text-[11.5px] font-medium text-fg hover:brightness-95"
+						>
+							<PocDot color={p.color} className="size-1.5 shrink-0" />
+							<span className="truncate">
+								{kindLabel(p.kind)} {p.name}
+							</span>
+							<span className="shrink-0 font-normal text-fg-3">
+								· {p.kind === 'rfp' ? RFP_STAGE_LABEL[rfpStage(p)].toLowerCase() : (POC_STATUS_LABEL[p.status] ?? p.status)}
+							</span>
+						</button>
+					))}
+				</div>
+			)}
+			<div>{stats.join(' · ')}</div>
 		</div>
 	);
 }

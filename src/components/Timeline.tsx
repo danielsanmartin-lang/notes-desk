@@ -82,15 +82,18 @@ export function Timeline({
 	entries,
 	today,
 	onDelete,
+	canDelete,
 	parentId,
 	showItem,
 }: {
 	entries: Activity[];
 	today: string;
 	onDelete?: (a: Activity) => void;
-	/** En el panel de una tarea: las entradas de sus subtareas llevan el título de la subtarea. */
+	/** Qué entradas se pueden borrar (por defecto, todas las notas, toques y respuestas). */
+	canDelete?: (a: Activity) => boolean;
+	/** En el panel de una tarea: sus entradas van sin título y las de sus subtareas llevan el de la subtarea. */
 	parentId?: number;
-	/** En una PoC: cada entrada dice a qué tarea pertenece. */
+	/** En una PoC o una cuenta: cada entrada dice a qué tarea pertenece. */
 	showItem?: boolean;
 }) {
 	if (!entries.length) return <div className="py-2 text-[12px] text-fg-3">Sin movimientos todavía.</div>;
@@ -99,8 +102,10 @@ export function Timeline({
 			<AnimatePresence initial={false}>
 				{entries.map((a, i) => {
 					const d = describe(a, today, showItem);
-					const sub = parentId != null && a.item_id !== parentId;
-					const context = (showItem || sub) && (a.item_title ?? a.poc_name) ? (a.item_title ?? a.poc_name) : null;
+					const own = parentId != null && a.item_id === parentId;
+					const sub = parentId != null && a.item_parent_id === parentId;
+					const label = a.item_title ?? a.poc_name ?? (a.item_id == null ? a.company : null);
+					const context = ((showItem && !own) || sub) && label ? label : null;
 					return (
 						<motion.li
 							key={a.id}
@@ -134,7 +139,7 @@ export function Timeline({
 								</div>
 								{a.body && <Markdown source={a.body} compact className="selectable mt-0.5 text-[12.5px] leading-5 text-fg-2" />}
 							</div>
-							{onDelete && DELETABLE.has(a.kind) && (
+							{onDelete && DELETABLE.has(a.kind) && (canDelete?.(a) ?? true) && (
 								<button
 									type="button"
 									onClick={() => onDelete(a)}

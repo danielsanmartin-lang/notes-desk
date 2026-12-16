@@ -40,6 +40,8 @@ export interface Item {
 	/** Si su proyecto es una PoC o una RFP. */
 	poc_kind: PocKind | null;
 	parent_title: string | null;
+	/** Empresa de la tarea madre (en una subtarea), para saber a qué cuenta pertenece. */
+	parent_company?: string | null;
 	/** Enlace a la empresa en HubSpot de la cuenta de la tarea (su empresa o la de su PoC). */
 	account_hubspot_url: string | null;
 	/** Si la cuenta de la tarea (su empresa o la de su PoC) tiene un deal abierto. */

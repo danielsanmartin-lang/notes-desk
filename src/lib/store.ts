@@ -65,7 +65,8 @@ interface UIState {
 	/** Vistas anteriores (la última es la más reciente) y las que se dejaron al ir atrás. */
 	back: View[];
 	forward: View[];
-	go: (view: View) => void;
+	/** Cambia de vista. La ficha abierta se cierra, salvo con keepSelection (la tarea está en la vista de destino). */
+	go: (view: View, opts?: { keepSelection?: boolean }) => void;
 	goBack: () => void;
 	goForward: () => void;
 	select: (id: number | null) => void;
@@ -82,8 +83,8 @@ interface UIState {
 
 export const useUI = create<UIState>((set, get) => {
 	/** Cambia de vista y apunta el paso en el historial según cómo se llegó. */
-	const apply = (view: View, mode: NavMode) => {
-		const { view: cur, back, forward } = get();
+	const apply = (view: View, mode: NavMode, keepSelection = false) => {
+		const { view: cur, back, forward, selectedId } = get();
 		saveView(view);
 		const nav =
 			mode === 'back'
@@ -93,16 +94,26 @@ export const useUI = create<UIState>((set, get) => {
 					: sameView(cur, view)
 						? {}
 						: { back: [...back, cur].slice(-HISTORY_MAX), forward: [] };
-		set({ view, ...nav, touchOpen: false, replyOpen: false, pendingView: null, pendingMode: 'push' });
+		// Al cambiar de sección se cierra la ficha de la derecha; quedarse en la misma vista no la toca.
+		const close = !keepSelection && !sameView(cur, view);
+		set({
+			view,
+			...nav,
+			selectedId: close ? null : selectedId,
+			touchOpen: false,
+			replyOpen: false,
+			pendingView: null,
+			pendingMode: 'push',
+		});
 	};
 	/** Con cambios sin guardar en Ajustes, pide confirmación antes de salir. */
-	const navigate = (view: View, mode: NavMode) => {
+	const navigate = (view: View, mode: NavMode, keepSelection = false) => {
 		const cur = get();
 		if (cur.view.kind === 'settings' && cur.settingsDirty && view.kind !== 'settings') {
 			set({ pendingView: view, pendingMode: mode });
 			return;
 		}
-		apply(view, mode);
+		apply(view, mode, keepSelection);
 	};
 	return {
 		view: loadView(),
@@ -118,7 +129,7 @@ export const useUI = create<UIState>((set, get) => {
 		pendingMode: 'push',
 		back: [],
 		forward: [],
-		go: (view) => navigate(view, 'push'),
+		go: (view, opts) => navigate(view, 'push', opts?.keepSelection),
 		goBack: () => {
 			const prev = get().back.at(-1);
 			if (prev) navigate(prev, 'back');

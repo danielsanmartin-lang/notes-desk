@@ -111,11 +111,12 @@ export const useItemDaysOff = (id: number, enabled = true) =>
 	useQuery({ queryKey: ['item-days-off', id], queryFn: () => api<ItemDaysOff>(`/items/${id}/days-off`), enabled, staleTime: 60_000 });
 export const useHolidayPlaces = () =>
 	useQuery({ queryKey: ['holiday-places'], queryFn: () => api<HolidayPlaces>('/holidays/places'), staleTime: Infinity });
-export const useAccount = (name: string) =>
+export const useAccount = (name: string, enabled = true) =>
 	useQuery({
 		queryKey: ['account', name],
 		queryFn: () => api<AccountDetail>(`/accounts/${encodeURIComponent(name)}`),
 		retry: false,
+		enabled: enabled && !!name,
 	});
 export const useStats = (weeks: number, region: string) =>
 	useQuery({

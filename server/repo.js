@@ -92,7 +92,7 @@ const PREV_FIELDS = ['state', 'due_date', 'waiting_since', 'touch_count', 'last_
 
 const ITEM_SELECT = `
 	SELECT i.*, p.name AS poc_name, p.color AS poc_color, p.status AS poc_status, p.kind AS poc_kind,
-	       par.title AS parent_title,
+	       par.title AS parent_title, par.company AS parent_company,
 	       (SELECT acc.hubspot_url FROM accounts acc
 	         WHERE acc.key = trim(fold(coalesce(nullif(i.company, ''), p.company)))) AS account_hubspot_url,
 	       EXISTS (SELECT 1 FROM account_deals d
@@ -1414,9 +1414,9 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 			if (p.company) entry(fold(p.company).trim()).pocs.push(pick(p, ['id', 'kind', 'name', 'color', 'status']));
 		}
 		const acts = all(
-			`SELECT fold(coalesce(nullif(i.company, ''), pi.company, pa.company, a.company)) AS k, max(a.occurred_at) AS last,
+			`SELECT fold(coalesce(nullif(i.company, ''), nullif(par.company, ''), pi.company, pa.company, a.company)) AS k, max(a.occurred_at) AS last,
 			        SUM(a.kind = 'touch' AND a.occurred_at >= @since) AS touches
-			 FROM activity a LEFT JOIN items i ON i.id = a.item_id
+			 FROM activity a LEFT JOIN items i ON i.id = a.item_id LEFT JOIN items par ON par.id = i.parent_id
 			 LEFT JOIN pocs pi ON pi.id = i.poc_id LEFT JOIN pocs pa ON pa.id = a.poc_id
 			 WHERE a.kind <> 'created' AND (i.id IS NULL OR i.deleted_at IS NULL) GROUP BY k`,
 			{ since: addDays(today(), -30) },
@@ -1481,10 +1481,11 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 				contacts.set(k, { name: a.name, email: a.email, role: a.role, poc: poc.name, kind: a.kind, partner: poc.partner, tasks: prev?.tasks ?? 0 });
 			}
 		}
-		const scope = `(fold(coalesce(nullif(i.company, ''), pi.company)) = @key OR fold(pa.company) = @key OR trim(fold(a.company)) = @key)`;
+		// Las subtareas sin empresa propia cuentan para la cuenta de su tarea madre.
+		const scope = `(fold(coalesce(nullif(i.company, ''), nullif(par.company, ''), pi.company)) = @key OR fold(pa.company) = @key OR trim(fold(a.company)) = @key)`;
 		const activity = all(
-			`SELECT a.*, i.title AS item_title, coalesce(pa.name, pi.name) AS poc_name, coalesce(pa.kind, pi.kind) AS poc_kind
-			 FROM activity a LEFT JOIN items i ON i.id = a.item_id
+			`SELECT a.*, i.title AS item_title, i.parent_id AS item_parent_id, coalesce(pa.name, pi.name) AS poc_name, coalesce(pa.kind, pi.kind) AS poc_kind
+			 FROM activity a LEFT JOIN items i ON i.id = a.item_id LEFT JOIN items par ON par.id = i.parent_id
 			 LEFT JOIN pocs pi ON pi.id = i.poc_id LEFT JOIN pocs pa ON pa.id = a.poc_id
 			 WHERE a.kind <> 'created' AND (i.id IS NULL OR i.deleted_at IS NULL) AND ${scope}
 			 ORDER BY a.occurred_at DESC, a.id DESC LIMIT 150`,

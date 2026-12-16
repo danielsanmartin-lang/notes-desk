@@ -75,7 +75,10 @@ If the swap fails, the previous version is kept, the next start says so, and it 
 it links to the release on GitHub. Publishing a release is still `npm run release`.
 
 Every item has a detail panel with date, timed reminder, company, contact, channel, notes, subtasks,
-a **message template** (copy / open in WhatsApp / email) and its **log**.
+a **message template** (copy / open in WhatsApp / email) and the **history of its account**: a summary
+(open projects, what is open, last touch and reply, average response time) and every note, touch and
+reply from the account's tasks and projects. Drag its left edge to widen it; it closes when you move
+to another section.
 
 ### Quick entry
 

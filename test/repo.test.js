@@ -411,6 +411,23 @@ test('cuentas: agrupa por empresa (o la de su PoC) sin distinguir mayúsculas ni
 	assert.throws(() => repo.getAccount('nadie'), /no existe/);
 });
 
+test('historial de cuenta: entran las subtareas sin empresa propia y las tareas de sus PoCs', () => {
+	const poc = repo.createPoc({ name: 'Empresa 1 PoC', company: 'Empresa 1' });
+	const enPoc = repo.createItem({ category: 'poc', poc_id: poc.id, title: 'Kickoff' });
+	const fup = repo.createItem({ category: 'followup', title: 'Perseguir', company: 'Empresa 1' });
+	const sub = repo.createItem({ parent_id: fup.id, title: 'Hablar con compras' });
+	repo.touchItem(sub.id, { channel: 'email' });
+	repo.addNote({ item_id: enPoc.id, body: 'Kickoff hecho' });
+
+	assert.equal(repo.getItem(sub.id).item.parent_company, 'Empresa 1');
+	const detail = repo.getAccount('empresa 1');
+	const toque = detail.activity.find((a) => a.kind === 'touch');
+	assert.equal(toque.item_id, sub.id);
+	assert.equal(toque.item_parent_id, fup.id);
+	assert.ok(detail.activity.some((a) => a.body === 'Kickoff hecho'));
+	assert.equal(repo.listAccounts().find((a) => a.name === 'Empresa 1').touches_30d, 1);
+});
+
 test('notas de una empresa: van a su historial y crean la cuenta si no existía', () => {
 	const poc = repo.createPoc({ name: 'Empresa 1 PoC', company: 'Empresa 1' });
 	repo.addNote({ company: 'Nueva Empresa', body: 'Primer contacto en la feria' });
