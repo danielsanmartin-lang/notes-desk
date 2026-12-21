@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { pocAmount as sharedPocAmount, regionOf, rfpStage as sharedRfpStage, sumByCurrency } from '../../shared/pocs.js';
+export { LOST_REASONS, lostReasonLabel } from '../../shared/pocs.js';
 import { daysBetween } from '../../shared/dates.js';
 import { fold } from '../../shared/quickparse.js';
 import type { BlockerOwner, Item, Poc, PocKind, RfpStage } from '../api/types';

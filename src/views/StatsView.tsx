@@ -2,12 +2,12 @@ import { BarChart3, Download, Table2 } from 'lucide-react';
 import { useState } from 'react';
 import { formatDayMonth, weekLabel } from '../../shared/dates.js';
 import { useStats } from '../api/hooks';
-import type { BlockerOwner, Channel, RegionKey, Stats } from '../api/types';
+import type { BlockerOwner, Channel, LostReasonStat, RegionKey, Stats } from '../api/types';
 import { ChannelIcon, EmptyState } from '../components/bits';
 import { ChartCard, HBars, Legend, StackedColumns, StatTile, type StackSeries } from '../components/charts';
 import { Button } from '../components/ui';
 import { capFirst, CHANNEL_LABEL, cx, flagEmoji, plural } from '../lib/format';
-import { BLOCKER_OWNER_LABEL, countryName, formatSums, REGION_LABEL, usePersistentState } from '../lib/pocs';
+import { BLOCKER_OWNER_LABEL, countryName, formatSums, lostReasonLabel, REGION_LABEL, usePersistentState } from '../lib/pocs';
 import { useUI } from '../lib/store';
 import { useListIds, ViewBody, ViewHeader } from './common';
 
@@ -51,7 +51,9 @@ function exportStatsCsv(s: Stats) {
 		...s.regions.map((r) => ['PoCs por región', REGION_LABEL[r.region], r.active, r.paused, r.won, r.lost]),
 		...s.presales.by_owner.map((o) => ['PoCs por owner', o.owner, o.active, o.paused, o.finished, o.total]),
 		...s.presales.blockers.by_owner.map((b) => ['Bloqueos', BLOCKER_OWNER_LABEL[b.owner], b.open, b.resolved, b.total, b.avg_days]),
+		...s.poc_lost_reasons.map((r) => ['Motivos de pérdida PoCs (nº, importe)', reasonLabel(r.reason), r.n, formatSums(r.amounts) ?? '', '', '']),
 		['RFPs', 'Resumen', s.rfps.preparing, s.rfps.submitted, s.rfps.won, s.rfps.lost],
+		...s.rfps.lost_reasons.map((r) => ['Motivos de pérdida RFPs (nº, importe)', reasonLabel(r.reason), r.n, formatSums(r.amounts) ?? '', '', '']),
 		...s.partners.map((p) => ['Partners (en curso, ganadas, perdidas, % éxito)', p.name, p.open, p.won, p.lost, p.win_rate ?? '']),
 	];
 	const csv = '\uFEFF' + rows.map((r) => r.map(csvCell).join(',')).join('\n');
@@ -62,6 +64,39 @@ function exportStatsCsv(s: Stats) {
 	a.download = `notes-desk-estadisticas-${s.to}.csv`;
 	a.click();
 	URL.revokeObjectURL(url);
+}
+
+const reasonLabel = (key: string) => (key === 'none' ? 'Sin motivo' : (lostReasonLabel(key) ?? key));
+
+/** Por qué se pierden: perdidas por motivo; al pasar por encima, lo que se perdió y cuáles. */
+function LostReasonsCard({ title, noun, rows }: { title: string; noun: 'PoCs' | 'RFPs'; rows: LostReasonStat[] }) {
+	const total = rows.reduce((x, r) => x + r.n, 0);
+	const missing = rows.find((r) => r.reason === 'none')?.n ?? 0;
+	return (
+		<ChartCard
+			title={title}
+			subtitle={
+				total
+					? `${plural(total, 'perdida', 'perdidas')}${missing ? ` · ${missing} sin motivo apuntado` : ''}`
+					: `Sin ${noun} perdidas`
+			}
+		>
+			{total ? (
+				<HBars
+					labelWidth={210}
+					rows={rows.map((r) => ({
+						id: r.reason,
+						label: reasonLabel(r.reason),
+						value: r.n,
+						color: r.reason === 'none' ? 'var(--fg-3)' : 'var(--status-critical)',
+						detail: [`${Math.round((r.n / total) * 100)}%`, formatSums(r.amounts), r.pocs.map((p) => p.name).join(', ')].filter(Boolean).join(' · '),
+					}))}
+				/>
+			) : (
+				<p className="py-4 text-[12.5px] text-fg-3">Cuando marques una como perdida y elijas el motivo, aquí verás por qué se pierden.</p>
+			)}
+		</ChartCard>
+	);
 }
 
 const days = (n: number | null) => (n == null ? '—' : `${n.toLocaleString('es-ES')} ${n === 1 ? 'día' : 'días'}`);
@@ -401,6 +436,8 @@ export function StatsView() {
 							/>
 						</ChartCard>
 
+						<LostReasonsCard title="Por qué se pierden las PoCs" noun="PoCs" rows={s.poc_lost_reasons} />
+
 						<h2 className="pt-4 font-display text-[16px] font-semibold">Preventa</h2>
 						<div className="grid grid-cols-2 gap-4">
 							<ChartCard title="Carga de PoCs por owner" subtitle="PoCs en curso (activas, en pausa y finalizadas)">
@@ -491,6 +528,8 @@ export function StatsView() {
 								</span>
 							)}
 						</div>
+
+						<LostReasonsCard title="Por qué se pierden las RFPs" noun="RFPs" rows={s.rfps.lost_reasons} />
 
 						<h2 className="pt-4 font-display text-[16px] font-semibold">Partners</h2>
 						<ChartCard

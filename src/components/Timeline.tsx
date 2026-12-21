@@ -23,6 +23,7 @@ import type { ReactNode } from 'react';
 import { formatDay } from '../../shared/dates.js';
 import type { Activity } from '../api/types';
 import { CHANNEL_LABEL, cx, formatMoment } from '../lib/format';
+import { lostReasonLabel } from '../lib/pocs';
 import { ChannelIcon } from './bits';
 import { Markdown } from './Markdown';
 
@@ -68,7 +69,11 @@ function describe(a: Activity, today: string, inPoc?: boolean): { icon: ReactNod
 		case 'won':
 			return rfp ? { icon: <Award />, title: 'RFP adjudicada', tone: 'text-ok bg-ok-soft' } : { icon: <Trophy />, title: 'PoC ganada', tone: 'text-ok bg-ok-soft' };
 		case 'lost':
-			return { icon: <ThumbsDown />, title: rfp ? 'RFP perdida' : 'PoC perdida', tone: 'text-danger bg-danger-soft' };
+			return {
+				icon: <ThumbsDown />,
+				title: `${rfp ? 'RFP perdida' : 'PoC perdida'}${a.meta?.reason ? ` · ${lostReasonLabel(a.meta.reason) ?? a.meta.reason}` : ''}`,
+				tone: 'text-danger bg-danger-soft',
+			};
 		case 'declined':
 			return { icon: <Ban />, title: 'RFP descartada', tone: 'text-fg-2 bg-hover' };
 		case 'blocked':

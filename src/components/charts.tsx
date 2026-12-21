@@ -218,7 +218,7 @@ export interface BarRow {
 }
 
 /** Barras horizontales con el valor en la punta. */
-export function HBars({ rows, max }: { rows: BarRow[]; max?: number }) {
+export function HBars({ rows, max, labelWidth = 120 }: { rows: BarRow[]; max?: number; /** Ancho de la columna de etiquetas, en px. */ labelWidth?: number }) {
 	const top = max ?? Math.max(1, ...rows.map((r) => r.value));
 	const [hover, setHover] = useState<string | null>(null);
 	return (
@@ -232,7 +232,8 @@ export function HBars({ rows, max }: { rows: BarRow[]; max?: number }) {
 						onClick={r.onClick}
 						onMouseEnter={() => setHover(r.id)}
 						onMouseLeave={() => setHover(null)}
-						className={cx('grid grid-cols-[120px_1fr] items-center gap-3 rounded-lg px-1.5 py-1 text-left', r.onClick && 'hover:bg-hover')}
+						style={{ gridTemplateColumns: `${labelWidth}px 1fr` }}
+						className={cx('grid items-center gap-3 rounded-lg px-1.5 py-1 text-left', r.onClick && 'hover:bg-hover')}
 					>
 						<span className="flex min-w-0 items-center gap-1.5 text-[12px] text-fg-2 [&>svg]:size-3.5 [&>svg]:shrink-0">
 							{r.icon}

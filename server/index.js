@@ -143,6 +143,7 @@ export function startServer({ repo, documents = null, releases = null, backups =
 		res.json({ ok: true });
 	});
 	r.post('/pocs/:id/status', (req, res) => res.json(repo.setPocStatus(id(req), req.body ?? {})));
+	r.post('/pocs/:id/lost-reason', (req, res) => res.json(repo.setLostReason(id(req), req.body ?? {})));
 	r.post('/pocs/:id/note', (req, res) => res.status(201).json(repo.addNote({ poc_id: id(req), body: req.body?.body })));
 	r.post('/pocs/:id/admins', (req, res) => res.status(201).json(repo.addPocAdmin(id(req), req.body)));
 	r.patch('/poc-admins/:id', (req, res) => res.json(repo.updatePocAdmin(id(req), req.body)));

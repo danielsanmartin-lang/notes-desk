@@ -1,7 +1,28 @@
 // Estadísticas de actividad, follow-ups, PoCs, preventa (carga por owner, bloqueos, plazos) y RFPs.
 
 import { addDays, daysBetween, isoWeek, parseDate, toDateStr, weekRange } from '../shared/dates.js';
-import { isOpenPoc, regionOf, rfpStage, sumByCurrency } from '../shared/pocs.js';
+import { isOpenPoc, LOST_REASON_KEYS, regionOf, rfpStage, sumByCurrency } from '../shared/pocs.js';
+
+/**
+ * Por qué se pierden: cuántas perdidas hay por motivo (en el orden de más a menos; las que no tienen motivo, al
+ * final como 'none'), con el importe que se perdió y cuáles son.
+ */
+function lostReasons(lost) {
+	const map = new Map();
+	for (const p of lost) {
+		const k = LOST_REASON_KEYS.includes(p.lost_reason) ? p.lost_reason : 'none';
+		if (!map.has(k)) map.set(k, []);
+		map.get(k).push(p);
+	}
+	return [...map]
+		.map(([reason, list]) => ({
+			reason,
+			n: list.length,
+			amounts: sumByCurrency(list),
+			pocs: list.map((p) => ({ id: p.id, name: p.name })),
+		}))
+		.sort((a, b) => (a.reason === 'none') - (b.reason === 'none') || b.n - a.n || LOST_REASON_KEYS.indexOf(a.reason) - LOST_REASON_KEYS.indexOf(b.reason));
+}
 
 export function createStats({ db, today, accountNames, avgResponseDays, listPocs, VISIBLE, ACTIVE_POC, OPEN, HAS_OPEN_SUBS }) {
 	const get = (sql, params = {}) => db.prepare(sql).get(params);
@@ -245,6 +266,7 @@ export function createStats({ db, today, accountNames, avgResponseDays, listPocs
 				rfpStages.filter((x) => x.stage === 'submitted' || ((x.stage === 'won' || x.stage === 'lost') && !!x.p.submitted_at)).map((x) => x.p),
 			),
 			won_amounts: sumByCurrency(rfpStages.filter((x) => x.stage === 'won').map((x) => x.p)),
+			lost_reasons: lostReasons(rfpStages.filter((x) => x.stage === 'lost').map((x) => x.p)),
 		};
 
 		return {
@@ -271,6 +293,7 @@ export function createStats({ db, today, accountNames, avgResponseDays, listPocs
 			accounts,
 			activity_by_region: activityByRegion,
 			pocs: summary(inRegion),
+			poc_lost_reasons: lostReasons(inRegion.filter((p) => p.status === 'lost')),
 			regions,
 			countries,
 			poc_days: pocDays,

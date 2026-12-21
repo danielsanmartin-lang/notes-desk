@@ -78,7 +78,7 @@ export interface Activity {
 	kind: ActivityKind;
 	channel: Channel | null;
 	body: string | null;
-	meta: { from?: string; to?: string; until?: string | null; next_date?: string | null } | null;
+	meta: { from?: string; to?: string; until?: string | null; next_date?: string | null; reason?: string } | null;
 	occurred_at: string;
 	/** Notas sueltas de una empresa (sin tarea ni PoC): a qué cuenta van. */
 	company?: string | null;
@@ -142,6 +142,9 @@ export interface Poc {
 	portal_url: string | null;
 	tender_ref: string | null;
 	close_reason: 'declined' | null;
+	/** Por qué se perdió (una de LOST_REASONS en shared/pocs.js) y el detalle; solo si está perdida. */
+	lost_reason: string | null;
+	lost_reason_note: string | null;
 	admin_count: number;
 	/** Desde cuándo espera respuesta lo más antiguo del partner y del cliente (PoC y su cuenta). */
 	partner_waiting_since: string | null;
@@ -598,6 +601,14 @@ export interface PocSummary {
 	won_amounts: MoneySum[];
 }
 
+/** Perdidas por motivo ('none' = sin motivo), con lo que se perdió y cuáles son. */
+export interface LostReasonStat {
+	reason: string;
+	n: number;
+	amounts: MoneySum[];
+	pocs: { id: number; name: string }[];
+}
+
 export interface Stats {
 	weeks: number;
 	region: 'all' | 'iberia' | 'latam';
@@ -618,6 +629,7 @@ export interface Stats {
 	channels: { channel: Channel | 'none'; n: number }[];
 	accounts: { name: string; touches: number; done: number; replies: number; total: number }[];
 	pocs: PocSummary;
+	poc_lost_reasons: LostReasonStat[];
 	presales: {
 		by_owner: { owner: string; active: number; paused: number; finished: number; total: number; amounts: MoneySum[] }[];
 		schedule: { measured: number; on_time: number; late: number; avg_deviation_days: number | null; overdue_active: number };
@@ -639,6 +651,7 @@ export interface Stats {
 		active_amounts: MoneySum[];
 		submitted_amounts: MoneySum[];
 		won_amounts: MoneySum[];
+		lost_reasons: LostReasonStat[];
 	};
 	/** Resultados por partner (PoCs y RFPs). */
 	partners: PartnerStats[];

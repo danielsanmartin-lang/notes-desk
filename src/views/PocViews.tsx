@@ -50,6 +50,7 @@ import { PocBlockers } from '../components/PocBlockers';
 import { PocPlan } from '../components/PocPlan';
 import { Documents } from '../components/Documents';
 import { MarkdownField } from '../components/MarkdownField';
+import { LostReasonDialog } from '../components/LostReasonDialog';
 import { DoneSection, Group, TaskList } from '../components/TaskList';
 import { Timeline } from '../components/Timeline';
 import {
@@ -79,6 +80,7 @@ import {
 	hasFilters,
 	isClosed,
 	isOpenPoc,
+	lostReasonLabel,
 	openSince,
 	pocAmount,
 	region,
@@ -210,6 +212,7 @@ function RfpCard({ poc, today }: { poc: Poc; today: string }) {
 				{closed && poc.closed_at ? (
 					<span className="text-fg-2">
 						{RFP_STAGE_LABEL[stage]} el {formatDay(poc.closed_at.slice(0, 10), today)}
+						{stage === 'lost' && poc.lost_reason && <span> · {lostReasonLabel(poc.lost_reason)}</span>}
 					</span>
 				) : poc.next ? (
 					<div className="flex items-center gap-2">
@@ -314,6 +317,7 @@ function PocOnlyCard({ poc, today }: { poc: Poc; today: string }) {
 				{(poc.status === 'won' || poc.status === 'lost') && poc.closed_at ? (
 					<span className="text-fg-2">
 						{poc.status === 'won' ? 'Ganada' : 'Perdida'} el {formatDay(poc.closed_at.slice(0, 10), today)}
+						{poc.status === 'lost' && poc.lost_reason && <span> · {lostReasonLabel(poc.lost_reason)}</span>}
 						{poc.start_date && <span className="text-fg-3"> · {Math.max(0, daysBetween(poc.start_date, poc.closed_at.slice(0, 10)))} días de PoC</span>}
 					</span>
 				) : poc.next ? (
@@ -1067,7 +1071,18 @@ function RfpSubmitPicker({ poc, today, open, onOpenChange }: { poc: Poc; today: 
 }
 
 /** Menú «Estado» de una RFP: las etapas que no son la actual, la fecha de presentación y borrarla. */
-function RfpStageMenu({ poc, onDelete, onPickSubmitDate }: { poc: Poc; onDelete: () => void; onPickSubmitDate: () => void }) {
+function RfpStageMenu({
+	poc,
+	onDelete,
+	onPickSubmitDate,
+	onLost,
+}: {
+	poc: Poc;
+	onDelete: () => void;
+	onPickSubmitDate: () => void;
+	/** Abre el diálogo del motivo de pérdida (para marcarla como perdida o, si ya lo está, cambiar el motivo). */
+	onLost: () => void;
+}) {
 	const a = useActions();
 	const stage = rfpStage(poc);
 	const closed = stage === 'won' || stage === 'lost' || stage === 'declined';
@@ -1107,11 +1122,9 @@ function RfpStageMenu({ poc, onDelete, onPickSubmitDate }: { poc: Poc; onDelete:
 					Marcar como adjudicada
 				</MenuItem>
 			)}
-			{stage !== 'lost' && (
-				<MenuItem icon={<ThumbsDown />} onSelect={() => set('lost')}>
-					Marcar como perdida
-				</MenuItem>
-			)}
+			<MenuItem icon={<ThumbsDown />} onSelect={() => setTimeout(onLost, 0)}>
+				{stage !== 'lost' ? 'Marcar como perdida…' : poc.lost_reason ? 'Cambiar motivo de pérdida…' : 'Apuntar motivo de pérdida…'}
+			</MenuItem>
 			{stage !== 'declined' && (
 				<MenuItem icon={<Ban />} onSelect={() => set('declined')}>
 					Descartar (no nos presentamos)
@@ -1134,6 +1147,7 @@ export function PocView({ id }: { id: number }) {
 	const select = useUI((s) => s.select);
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	const [submitPicker, setSubmitPicker] = useState(false);
+	const [lostDialog, setLostDialog] = useState<'mark' | 'edit' | null>(null);
 	const [noteText, setNoteText] = useState('');
 	const poc = data?.poc;
 	const name = useDraft(poc?.name, (v) => v && poc && a.updatePoc(poc.id, { name: v }));
@@ -1151,6 +1165,9 @@ export function PocView({ id }: { id: number }) {
 	const rfp = poc.kind === 'rfp';
 	const noun = rfp ? 'RFP' : 'PoC';
 	const live = isOpenPoc(poc);
+	const lost = poc.status === 'lost' && poc.close_reason !== 'declined';
+	// Desde un menú: abrir el diálogo cuando el menú ya se ha cerrado (si no, le devuelve el foco y lo cierra).
+	const openLost = () => setTimeout(() => setLostDialog(lost ? 'edit' : 'mark'), 0);
 
 	const addNote = async () => {
 		if (!noteText.trim()) return;
@@ -1207,7 +1224,12 @@ export function PocView({ id }: { id: number }) {
 							}
 						>
 							{rfp ? (
-								<RfpStageMenu poc={poc} onDelete={() => setConfirmDelete(true)} onPickSubmitDate={() => setSubmitPicker(true)} />
+								<RfpStageMenu
+									poc={poc}
+									onDelete={() => setConfirmDelete(true)}
+									onPickSubmitDate={() => setSubmitPicker(true)}
+									onLost={openLost}
+								/>
 							) : (
 								<>
 									{poc.status !== 'active' && (
@@ -1234,8 +1256,8 @@ export function PocView({ id }: { id: number }) {
 									>
 										Marcar como ganada
 									</MenuItem>
-									<MenuItem icon={<ThumbsDown />} onSelect={() => a.setPocStatus(poc.id, { status: 'lost' })}>
-										Marcar como perdida
+									<MenuItem icon={<ThumbsDown />} onSelect={openLost}>
+										{!lost ? 'Marcar como perdida…' : poc.lost_reason ? 'Cambiar motivo de pérdida…' : 'Apuntar motivo de pérdida…'}
 									</MenuItem>
 									<MenuSeparator />
 									<MenuItem icon={<Trash2 />} danger onSelect={() => setConfirmDelete(true)}>
@@ -1339,8 +1361,32 @@ export function PocView({ id }: { id: number }) {
 						>
 							Ganada
 						</Button>
-						<Button size="xs" icon={<ThumbsDown className="size-3" />} onClick={() => a.setPocStatus(poc.id, { status: 'lost' })}>
+						<Button size="xs" icon={<ThumbsDown className="size-3" />} onClick={() => setLostDialog('mark')}>
 							Perdida
+						</Button>
+					</div>
+				)}
+
+				{lost && (
+					<div className="mb-4 flex items-start gap-3 rounded-xl bg-danger-soft px-3.5 py-2.5 text-[12.5px]">
+						<ThumbsDown className="mt-px size-4 shrink-0 text-danger" />
+						<div className="min-w-0 flex-1">
+							<div>
+								{rfp ? 'RFP perdida' : 'PoC perdida'}
+								{poc.closed_at && ` el ${formatDay(poc.closed_at.slice(0, 10), today)}`}
+								{poc.lost_reason ? (
+									<>
+										{' · '}
+										<b className="font-semibold">{lostReasonLabel(poc.lost_reason)}</b>
+									</>
+								) : (
+									<span className="text-fg-2"> · sin motivo apuntado</span>
+								)}
+							</div>
+							{poc.lost_reason_note && <div className="selectable mt-0.5 whitespace-pre-wrap text-fg-2">{poc.lost_reason_note}</div>}
+						</div>
+						<Button size="xs" onClick={() => setLostDialog('edit')}>
+							{poc.lost_reason ? 'Cambiar motivo' : 'Apuntar motivo'}
 						</Button>
 					</div>
 				)}
@@ -1411,6 +1457,8 @@ export function PocView({ id }: { id: number }) {
 					<Timeline entries={data.activity} today={today} showItem onDelete={(e) => a.deleteActivity(e.id)} />
 				</div>
 			</ViewBody>
+
+			<LostReasonDialog poc={poc} open={lostDialog != null} mode={lostDialog ?? 'mark'} onOpenChange={(o) => !o && setLostDialog(null)} />
 
 			<Confirm
 				open={confirmDelete}

@@ -233,7 +233,7 @@ test('migración 012: rehacer la tabla de PoCs no borra sus tareas, contactos ni
 	const before = ['items', 'poc_admins', 'activity', 'pocs'].map(count);
 	db.pragma('user_version = 11');
 	migrate(db);
-	assert.equal(db.pragma('user_version', { simple: true }), 17);
+	assert.equal(db.pragma('user_version', { simple: true }), 18);
 	assert.deepEqual(['items', 'poc_admins', 'activity', 'pocs'].map(count), before);
 	assert.equal(db.pragma('foreign_keys', { simple: true }), 1, 'las claves foráneas vuelven a estar activas');
 	assert.equal(r.getPoc(poc.id).poc.partner, 'Partner 4');
@@ -1327,6 +1327,47 @@ test('estadísticas de preventa y RFPs: carga por owner, bloqueos, plazos y tasa
 	assert.equal(sEs.rfps.declined, 0, 'el filtro por región también aplica a RFPs y preventa');
 	assert.equal(sEs.presales.blockers.open, 1);
 	assert.equal(sEs.presales.blockers.resolved, 0);
+});
+
+test('motivo de pérdida: se elige al perderla, se puede cambiar, se borra al reabrir y sale en estadísticas', () => {
+	const a = repo.createPoc({ name: 'PoC A', country: 'ES', amount: 10000, currency: 'EUR' });
+	const b = repo.createPoc({ name: 'PoC B', country: 'MX', amount: 5000, currency: 'USD' });
+	const c = repo.createPoc({ name: 'PoC C', country: 'ES' });
+	const r = repo.createPoc({ kind: 'rfp', name: 'RFP X', country: 'ES', amount: 30000, currency: 'EUR' });
+
+	assert.throws(() => repo.setPocStatus(a.id, { status: 'lost', lost_reason: 'caro' }), /Motivo de pérdida no válido/);
+	let p = repo.setPocStatus(a.id, { status: 'lost', lost_reason: 'budget', lost_reason_note: 'Se iban un 30% por encima' });
+	assert.equal(p.lost_reason, 'budget');
+	assert.equal(p.lost_reason_note, 'Se iban un 30% por encima');
+	const lostEntry = () => repo.getPoc(a.id).activity.find((x) => x.kind === 'lost');
+	assert.deepEqual(lostEntry().meta, { reason: 'budget' });
+	assert.equal(lostEntry().body, 'Se iban un 30% por encima');
+
+	p = repo.setLostReason(a.id, { lost_reason: 'competitor', lost_reason_note: '' });
+	assert.equal(p.lost_reason, 'competitor');
+	assert.equal(p.lost_reason_note, null);
+	assert.deepEqual(lostEntry().meta, { reason: 'competitor' }, 'el historial sigue al motivo vigente');
+	assert.equal(lostEntry().body, null);
+	assert.equal(repo.getPoc(a.id).activity.filter((x) => x.kind === 'lost').length, 1);
+
+	repo.setPocStatus(b.id, { status: 'lost', lost_reason: 'budget' });
+	repo.setPocStatus(c.id, { status: 'lost' }); // sin motivo
+	assert.throws(() => repo.setLostReason(r.id, { lost_reason: 'budget' }), /perdida/);
+	repo.setPocStatus(r.id, { status: 'lost', lost_reason: 'technical' });
+
+	const s = repo.stats(12);
+	assert.deepEqual(
+		s.poc_lost_reasons.map((x) => [x.reason, x.n]),
+		[['budget', 1], ['competitor', 1], ['none', 1]],
+	);
+	assert.deepEqual(s.poc_lost_reasons[0].pocs.map((x) => x.name), ['PoC B']);
+	assert.deepEqual(s.rfps.lost_reasons.map((x) => [x.reason, x.n]), [['technical', 1]]);
+	assert.deepEqual(repo.stats(12, 'iberia').poc_lost_reasons.map((x) => x.reason), ['competitor', 'none'], 'respeta la región');
+
+	p = repo.setPocStatus(a.id, { status: 'active' });
+	assert.equal(p.lost_reason, null, 'al reabrirla se borra el motivo');
+	p = repo.setPocStatus(r.id, { status: 'declined' });
+	assert.equal(p.lost_reason, null, 'una RFP descartada no lleva motivo de pérdida');
 });
 
 test('IDs de HubSpot en Ajustes: solo números, y sin owner no se buscan deals', async () => {

@@ -210,8 +210,19 @@ export function useActions() {
 			createPoc: (data: Partial<Poc> & { hubspot?: string; use_template?: boolean }) => post<Poc>('/pocs', data),
 			updatePoc: (id: number, data: Partial<Poc> & { hubspot?: string | null }) =>
 				run(api<Poc>(`/pocs/${id}`, { method: 'PATCH', body: data })),
-			setPocStatus: (id: number, body: { status: string; paused_until?: string | null; body?: string; date?: string | null }) =>
-				post<Poc>(`/pocs/${id}/status`, body),
+			setPocStatus: (
+				id: number,
+				body: {
+					status: string;
+					paused_until?: string | null;
+					body?: string;
+					date?: string | null;
+					lost_reason?: string | null;
+					lost_reason_note?: string | null;
+				},
+			) => post<Poc>(`/pocs/${id}/status`, body),
+			setLostReason: (id: number, body: { lost_reason: string | null; lost_reason_note: string | null }) =>
+				post<Poc>(`/pocs/${id}/lost-reason`, body),
 			deletePoc: (id: number) => run(api(`/pocs/${id}`, { method: 'DELETE' })),
 			pocNote: (id: number, body: string) => post<Activity>(`/pocs/${id}/note`, { body }),
 			snoozeStale: (id: number, until: string | null) => post(`/pocs/${id}/stale-snooze`, { until }),

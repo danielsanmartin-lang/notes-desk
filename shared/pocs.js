@@ -38,3 +38,21 @@ export const RFP_STAGES = ['preparing', 'submitted', 'won', 'lost', 'declined'];
 
 /** ¿Sigue viva? (en curso: activa, en pausa o finalizada a la espera de decisión; concluida: ganada, perdida o descartada). */
 export const isOpenPoc = (p) => p.status === 'active' || p.status === 'paused' || p.status === 'finished';
+
+/** Motivos por los que se pierde una PoC o una RFP (en el orden en que se ofrecen). */
+export const LOST_REASONS = [
+	{ key: 'budget', label: 'Presupuesto / precio' },
+	{ key: 'competitor', label: 'Eligieron a la competencia' },
+	{ key: 'features', label: 'Faltan funcionalidades' },
+	{ key: 'technical', label: 'No cumplió los criterios técnicos' },
+	{ key: 'timing', label: 'Aplazado / no es el momento' },
+	{ key: 'no_decision', label: 'Sin decisión del cliente' },
+	{ key: 'internal', label: 'Cambios internos del cliente' },
+	{ key: 'relationship', label: 'Relación / confianza' },
+	{ key: 'other', label: 'Otro' },
+];
+
+export const LOST_REASON_KEYS = LOST_REASONS.map((r) => r.key);
+
+/** Etiqueta del motivo de pérdida (o null si no tiene). */
+export const lostReasonLabel = (key) => LOST_REASONS.find((r) => r.key === key)?.label ?? null;

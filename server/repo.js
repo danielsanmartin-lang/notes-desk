@@ -17,7 +17,7 @@ import {
 } from '../shared/dates.js';
 import { cleanHubspotStages, companyUrl, parseHubspotCompanyRef, parseHubspotRef } from '../shared/hubspot.js';
 import { isCountry } from '../shared/countries.js';
-import { isOpenPoc, regionOf, rfpStage, RFP_STAGES, sumByCurrency } from '../shared/pocs.js';
+import { isOpenPoc, LOST_REASON_KEYS, regionOf, rfpStage, RFP_STAGES, sumByCurrency } from '../shared/pocs.js';
 import { searchTerms, snippetAround } from '../shared/search.js';
 import { APPEARANCES, THEME_IDS } from '../shared/themes.js';
 import { createAgenda } from './agenda.js';
@@ -1037,9 +1037,17 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 		if (!run('DELETE FROM poc_admins WHERE id = @id', { id }).changes) throw notFound('El admin');
 	}
 
-	function setPocStatus(id, { status, paused_until = null, body = null, date = null } = {}) {
+	/** Motivo de pérdida (uno de LOST_REASONS o nada) y su detalle libre, ya validados. */
+	function normalizeLostReason({ lost_reason = null, lost_reason_note = null } = {}) {
+		const reason = emptyToNull(lost_reason);
+		if (reason && !LOST_REASON_KEYS.includes(reason)) throw bad('Motivo de pérdida no válido');
+		return { lost_reason: reason, lost_reason_note: emptyToNull(lost_reason_note)?.slice(0, 2000) ?? null };
+	}
+
+	function setPocStatus(id, { status, paused_until = null, body = null, date = null, lost_reason = null, lost_reason_note = null } = {}) {
 		const poc = requirePoc(id);
-		if (poc.kind === 'rfp') return setRfpStage(poc, { stage: status, body, date });
+		const lost = normalizeLostReason({ lost_reason, lost_reason_note });
+		if (poc.kind === 'rfp') return setRfpStage(poc, { stage: status, body, date, lost });
 		if (!POC_STATUSES.includes(status)) throw bad('Estado no válido');
 		const until = emptyToNull(paused_until);
 		if (until && !isValidDate(until)) throw bad('Fecha no válida');
@@ -1053,10 +1061,20 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 				closed_at: closing ? t : null,
 				// Cuándo terminó la prueba: se conserva al ganarla o perderla y se borra si se reactiva o se pausa.
 				finished_at: status === 'finished' ? (poc.status === 'finished' ? poc.finished_at : t) : closing ? poc.finished_at : null,
+				// El motivo de pérdida solo tiene sentido mientras está perdida: si se reabre o se gana, se borra.
+				...(status === 'lost' ? lost : { lost_reason: null, lost_reason_note: null }),
 				updated_at: t,
 			});
 			if (status !== poc.status || status === 'paused') {
-				logActivity({ poc_id: id, kind, body, meta: status === 'paused' ? { until } : null, at: t });
+				logActivity({
+					poc_id: id,
+					kind,
+					body: status === 'lost' ? (lost.lost_reason_note ?? body) : body,
+					meta: status === 'paused' ? { until } : status === 'lost' && lost.lost_reason ? { reason: lost.lost_reason } : null,
+					at: t,
+				});
+			} else if (status === 'lost') {
+				syncLostActivity(id, lost);
 			}
 		})();
 		return getPoc(id).poc;
@@ -1066,7 +1084,7 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 	 * Etapas de una RFP: en preparación, presentada (con la fecha en que se presentó; hoy si no se dice),
 	 * adjudicada, perdida o descartada. Volver a «presentada» desde una concluida conserva su fecha.
 	 */
-	function setRfpStage(poc, { stage, body = null, date = null }) {
+	function setRfpStage(poc, { stage, body = null, date = null, lost = { lost_reason: null, lost_reason_note: null } }) {
 		if (!RFP_STAGES.includes(stage)) throw bad('Estado no válido para una RFP');
 		const when = emptyToNull(date);
 		if (when && !isValidDate(when)) throw bad('Fecha no válida');
@@ -1076,6 +1094,7 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 			status: stage === 'won' ? 'won' : stage === 'lost' || stage === 'declined' ? 'lost' : 'active',
 			paused_until: null,
 			close_reason: stage === 'declined' ? 'declined' : null,
+			...(stage === 'lost' ? lost : { lost_reason: null, lost_reason_note: null }),
 			closed_at: closed ? t : null,
 			updated_at: t,
 		};
@@ -1084,9 +1103,40 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 		const kind = { preparing: 'resumed', submitted: 'submitted', won: 'won', lost: 'lost', declined: 'declined' }[stage];
 		db.transaction(() => {
 			updateRow('pocs', poc.id, fields);
-			if (stage !== rfpStage(poc)) logActivity({ poc_id: poc.id, kind, body, at: t });
+			if (stage !== rfpStage(poc)) {
+				logActivity({
+					poc_id: poc.id,
+					kind,
+					body: stage === 'lost' ? (lost.lost_reason_note ?? body) : body,
+					meta: stage === 'lost' && lost.lost_reason ? { reason: lost.lost_reason } : null,
+					at: t,
+				});
+			} else if (stage === 'lost') {
+				syncLostActivity(poc.id, lost);
+			}
 		})();
 		return getPoc(poc.id).poc;
+	}
+
+	/** El último «perdida» del historial lleva el motivo y el detalle vigentes. */
+	function syncLostActivity(pocId, { lost_reason, lost_reason_note }) {
+		run(
+			`UPDATE activity SET meta = @meta, body = @body WHERE id = (
+			   SELECT id FROM activity WHERE poc_id = @id AND kind = 'lost' ORDER BY occurred_at DESC, id DESC LIMIT 1)`,
+			{ id: pocId, meta: lost_reason ? JSON.stringify({ reason: lost_reason }) : null, body: lost_reason_note },
+		);
+	}
+
+	/** Cambia el motivo de pérdida de una PoC o RFP ya perdida (sin tocar su estado ni su fecha de cierre). */
+	function setLostReason(id, data) {
+		const poc = requirePoc(id);
+		if (poc.status !== 'lost' || poc.close_reason === 'declined') throw bad('Solo se puede poner el motivo a una PoC o RFP perdida');
+		const lost = normalizeLostReason(data ?? {});
+		db.transaction(() => {
+			updateRow('pocs', id, { ...lost, updated_at: ts() });
+			syncLostActivity(id, lost);
+		})();
+		return getPoc(id).poc;
 	}
 
 	/** 'poc' o 'rfp' (o error si no existe). */
@@ -2120,6 +2170,7 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 		createPoc,
 		updatePoc,
 		setPocStatus,
+		setLostReason,
 		deletePoc,
 		addPocAdmin,
 		updatePocAdmin,

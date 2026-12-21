@@ -21,6 +21,9 @@ place. Everything is stored in a local SQLite database: no account, no cloud.
   a **cards or list** view. Each project has its checklist, notes, history, contacts (main contact,
   client admins and partner contact), an optional amount and **Pause** (its tasks leave Home until you
   resume it). Won and lost projects move to **Closed projects**.
+  - Marking a project or RFP as **lost** asks **why** (budget, competitor, missing features, technical
+    criteria, timing, no decision, internal changes, relationship or other) plus an optional detail.
+    The reason shows on its page, card and history, and can be added or changed later.
   - The project page also shows what you wrote down for its **account** without putting it in the
     project, with a one-click **Move into project**.
   - Each task can be marked as going to the **client or the partner**; the project card says who has
@@ -49,8 +52,8 @@ place. Everything is stored in a local SQLite database: no account, no cloud.
   that name it, and notes. Naming a partner (or one of its aliases) anywhere links it to its page;
   nothing is stored on the task. The top partners by HubSpot deals can be imported in one go.
 - **Stats**: completed items, touches and replies per week, reply rate and time, follow-ups by age,
-  touches by channel, most active accounts, projects by region and results per partner (win rate,
-  amount won and in progress). Periods from 4 weeks to 1 year.
+  touches by channel, most active accounts, projects by region, **why projects and RFPs are lost**
+  (by reason, with the amount lost) and results per partner (win rate, amount won and in progress). Periods from 4 weeks to 1 year.
 - **Weeks**: for each ISO week, what was completed, touched and answered. **Copy summary** puts it on
   the clipboard as Markdown.
 - **Trash**: deleted items can be restored until you empty it.
