@@ -1,6 +1,6 @@
 // Avisos nativos: uno por cada tarea con recordatorio cuando llega su hora, y un resumen diario a la hora
 // de los ajustes con lo de hoy (incluidos los follow-ups que toca volver a perseguir, las PoCs y los deals sin
-// movimiento y las fechas límite de RFP de los próximos días).
+// movimiento, las decisiones que se retrasan y las fechas límite de RFP de los próximos días).
 
 import { Notification } from 'electron';
 import { relativeDay } from '../shared/dates.js';
@@ -29,7 +29,7 @@ export function holidayLine(h, today) {
 	return `${when} es festivo en ${where}: ${who} no ${h.accounts.length === 1 ? 'responderá' : 'responderán'}`;
 }
 
-export function digestText(items, stale = [], deadlines = [], deals = [], planAlerts = null, holidays = [], today = null) {
+export function digestText(items, stale = [], deadlines = [], deals = [], planAlerts = null, holidays = [], today = null, decisions = []) {
 	const chase = items.filter((i) => i.state === 'waiting');
 	const fups = items.filter((i) => i.state !== 'waiting' && i.category === 'followup');
 	const rest = items.filter((i) => i.state !== 'waiting' && i.category !== 'followup');
@@ -56,6 +56,7 @@ export function digestText(items, stale = [], deadlines = [], deals = [], planAl
 		const list = milestones.map((m) => `${m.poc_name}: ${m.title}`);
 		parts.push(`Hitos esta semana: ${list.length > 2 ? `${list.slice(0, 2).join(', ')} y ${list.length - 2} más` : list.join(', ')}`);
 	}
+	if (decisions.length) parts.push(`Sin decisión todavía: ${names(decisions.map((p) => ({ title: p.name })))}`);
 	const stalePocs = stale.filter((p) => p.kind !== 'rfp');
 	const staleRfps = stale.filter((p) => p.kind === 'rfp');
 	if (stalePocs.length) parts.push(`PoCs sin movimiento: ${names(stalePocs.map((p) => ({ title: p.name })))}`);
@@ -71,9 +72,11 @@ export function digestText(items, stale = [], deadlines = [], deals = [], planAl
 				? 'RFPs con entrega próxima'
 				: hasPlanAlerts
 					? 'PoCs con avisos del plan'
-					: stale.length || deals.length
-						? staleTitle.charAt(0).toUpperCase() + staleTitle.slice(1)
-						: 'Festivos a la vista',
+					: decisions.length
+						? 'Decisiones pendientes'
+						: stale.length || deals.length
+							? staleTitle.charAt(0).toUpperCase() + staleTitle.slice(1)
+							: 'Festivos a la vista',
 		body: parts.join(' · '),
 	};
 }
@@ -108,6 +111,7 @@ export function startNotifications({ repo, onChange, actions }) {
 		const deals = repo.staleDeals();
 		const planAlerts = repo.pocPlanAlerts?.() ?? { deadlines: [], prereqs: [], milestones: [] };
 		const holidays = repo.holidayHeadsUp?.() ?? [];
+		const decisions = repo.pendingDecisions();
 		const count =
 			items.length +
 			stale.length +
@@ -116,10 +120,11 @@ export function startNotifications({ repo, onChange, actions }) {
 			planAlerts.deadlines.length +
 			planAlerts.prereqs.length +
 			planAlerts.milestones.length +
-			holidays.length;
+			holidays.length +
+			decisions.length;
 		let shown = false;
 		if (count) {
-			shown = show({ ...digestText(items, stale, deadlines, deals, planAlerts, holidays, repo.today()), onClick: () => actions.showMain('today') });
+			shown = show({ ...digestText(items, stale, deadlines, deals, planAlerts, holidays, repo.today(), decisions), onClick: () => actions.showMain('today') });
 		} else if (manual) {
 			shown = show({ title: 'Notes Desk · aviso de prueba', body: 'Si ves esto, los avisos funcionan. Hoy no hay nada que resumir.', onClick: () => actions.showMain('today') });
 		}

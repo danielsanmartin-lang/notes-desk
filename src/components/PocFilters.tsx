@@ -1,13 +1,17 @@
 // Barra de filtros de las PoCs: buscador, estado, país, owner, orden y vista (tarjetas o lista). Una fila.
 
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Check, LayoutGrid, List, X } from 'lucide-react';
-import type { Poc, PocKind } from '../api/types';
+import { formatDayMonth } from '../../shared/dates.js';
+import type { Outcome, Poc, PocKind } from '../api/types';
 import { cx, flagEmoji } from '../lib/format';
 import {
 	countryName,
 	DEFAULT_DIR,
 	EMPTY_FILTERS,
 	hasFilters,
+	OUTCOME_REASONS,
+	outcomeOf,
+	REGION_LABEL,
 	SORT_LABEL,
 	SORTS,
 	type PocFilterState,
@@ -15,12 +19,40 @@ import {
 	type SortKey,
 	type StatusFilter,
 } from '../lib/pocs';
+import type { ReactNode } from 'react';
 import { Button, Menu, MenuItem } from './ui';
 import { SearchField } from './SearchField';
 
 export type PocViewMode = 'cards' | 'list';
 
-const selectClass = 'h-8 rounded-lg bg-hover px-2 text-[12.5px] text-fg outline-none focus:ring-2 focus:ring-accent/40';
+const selectClass = 'h-8 max-w-44 rounded-lg bg-hover px-2 text-[12.5px] text-fg outline-none focus:ring-2 focus:ring-accent/40';
+
+const OUTCOME_GROUP: Record<Outcome, (kind: PocKind) => string> = {
+	lost: () => 'Perdidas',
+	won: (kind) => (kind === 'rfp' ? 'Adjudicadas' : 'Ganadas'),
+	declined: () => 'Descartadas',
+};
+
+/** Las razones que tiene alguna de las concluidas (y la elegida), agrupadas por desenlace. */
+function reasonOptions(pocs: Poc[], f: PocFilterState, kind: PocKind) {
+	return (['lost', 'won', 'declined'] as const)
+		.filter((o) => f.status === 'all' || f.status === o)
+		.map((outcome) => {
+			const list = pocs.filter((p) => outcomeOf(p) === outcome);
+			const used = new Set(list.flatMap((p) => (p.outcome_reasons.length ? p.outcome_reasons : ['none'])));
+			const reasons = [...OUTCOME_REASONS[outcome], { key: 'none', label: 'Sin razones' }].filter((x) => used.has(x.key) || f.reason === `${outcome}:${x.key}`);
+			return { outcome, label: OUTCOME_GROUP[outcome](kind), reasons };
+		})
+		.filter((o) => o.reasons.length);
+}
+
+/** Filtro que viene de Estadísticas: se ve y se quita, pero no se elige aquí. */
+const FilterChip = ({ onClear, children }: { onClear: () => void; children: ReactNode }) => (
+	<button type="button" onClick={onClear} title="Quitar este filtro" className="flex h-8 items-center gap-1.5 rounded-lg bg-accent-soft px-2.5 text-[12px] font-medium text-accent-text">
+		{children}
+		<X className="size-3" />
+	</button>
+);
 
 export function PocFilters({
 	pocs,
@@ -32,7 +64,10 @@ export function PocFilters({
 	onMode,
 	statuses,
 	kind = 'poc',
+	closed = false,
 }: {
+	/** Tablero de concluidas: se puede filtrar además por la razón. */
+	closed?: boolean;
 	kind?: PocKind;
 	pocs: Poc[];
 	filters: PocFilterState;
@@ -47,7 +82,10 @@ export function PocFilters({
 		countryName(a).localeCompare(countryName(b)),
 	);
 	const owners = [...new Set(pocs.map((p) => p.owner).filter(Boolean) as string[])].sort();
+	const partners = [...new Set(pocs.map((p) => p.partner).filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b));
 	const set = (patch: Partial<PocFilterState>) => onFilters({ ...filters, ...patch });
+	const outcomes = closed ? reasonOptions(pocs, filters, kind) : [];
+	const period = filters.from;
 
 	return (
 		<div className="no-drag mb-5 flex flex-wrap items-center gap-2">
@@ -62,7 +100,10 @@ export function PocFilters({
 					<button
 						key={s.value}
 						type="button"
-						onClick={() => set({ status: s.value })}
+						onClick={() =>
+							// Una razón de perdidas no pinta nada mirando las ganadas.
+							set({ status: s.value, ...(filters.reason && s.value !== 'all' && !filters.reason.startsWith(`${s.value}:`) ? { reason: '' } : {}) })
+						}
 						className={cx(
 							'h-7 rounded-md px-2.5 text-[12px] font-medium transition-colors',
 							filters.status === s.value ? 'bg-raised text-fg shadow-sm' : 'text-fg-3 hover:text-fg-2',
@@ -89,6 +130,37 @@ export function PocFilters({
 						</option>
 					))}
 				</select>
+			)}
+			{partners.length > 0 && (
+				<select value={filters.partner} onChange={(e) => set({ partner: e.target.value })} className={selectClass} aria-label="Partner">
+					<option value="">Todos los partners</option>
+					{partners.map((x) => (
+						<option key={x} value={x}>
+							{x}
+						</option>
+					))}
+				</select>
+			)}
+			{outcomes.length > 0 && (
+				<select value={filters.reason} onChange={(e) => set({ reason: e.target.value })} className={selectClass} aria-label="Razón">
+					<option value="">Todas las razones</option>
+					{outcomes.map((o) => (
+						<optgroup key={o.outcome} label={o.label}>
+							{o.reasons.map((x) => (
+								<option key={x.key} value={`${o.outcome}:${x.key}`}>
+									{x.label}
+								</option>
+							))}
+						</optgroup>
+					))}
+				</select>
+			)}
+			{filters.competitor && <FilterChip onClear={() => set({ competitor: '' })}>Frente a {filters.competitor}</FilterChip>}
+			{filters.region && <FilterChip onClear={() => set({ region: '' })}>{REGION_LABEL[filters.region]}</FilterChip>}
+			{period && (
+				<FilterChip onClear={() => set({ from: '' })}>
+					Cerradas desde el {formatDayMonth(filters.from)}
+				</FilterChip>
 			)}
 			{hasFilters(filters) && (
 				<Button size="sm" variant="ghost" icon={<X className="size-3.5" />} onClick={() => onFilters(EMPTY_FILTERS)}>

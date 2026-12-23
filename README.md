@@ -17,13 +17,17 @@ place. Everything is stored in a local SQLite database: no account, no cloud.
   - **They replied**: back to *My turn*, or closed.
   - When the date arrives with no reply, it shows up on Home as "Chase again".
 - **Tasks**: a free list, reordered by dragging.
-- **Projects** (PoCs), split by region, with filters (search, status, country, owner), sorting and
+- **Projects** (PoCs), split by region, with filters (search, status, country, owner, partner, reason), sorting and
   a **cards or list** view. Each project has its checklist, notes, history, contacts (main contact,
-  client admins and partner contact), an optional amount and **Pause** (its tasks leave Home until you
-  resume it). Won and lost projects move to **Closed projects**.
-  - Marking a project or RFP as **lost** asks **why** (budget, competitor, missing features, technical
-    criteria, timing, no decision, internal changes, relationship or other) plus an optional detail.
-    The reason shows on its page, card and history, and can be added or changed later.
+  client admins and partner contact), an optional amount, competitor and expected close date, and **Pause** (its tasks leave Home until
+  you resume it, or until the date you choose). Won and lost projects move to **Closed projects**.
+  - Closing a project or RFP (won, lost or declined) asks **why**: tick every reason that applies, the
+    first one is the main one. At least one is needed when it is lost; otherwise it is optional. You can
+    also note the **competitor** and a detail. It all shows on its page, card and history, and can be
+    changed later.
+  - If it still has open tasks, closing it asks whether to complete them, move them to the account,
+    send them to the trash or leave them. If it was lost on budget or timing, it offers a follow-up to
+    pick it up again in 3 or 6 months.
   - The project page also shows what you wrote down for its **account** without putting it in the
     project, with a one-click **Move into project**.
   - Each task can be marked as going to the **client or the partner**; the project card says who has
@@ -41,6 +45,8 @@ place. Everything is stored in a local SQLite database: no account, no cloud.
     reveals it, and removing one sends it to the macOS Trash.
   - Home shows **RFPs due soon**: questions and submission deadlines in the next 7 days (an overdue
     submission stays, in red, until the RFP is submitted or closed). The daily digest lists them too.
+  - Home and the daily digest also show **pending decisions**: finished projects nobody has marked as won
+    or lost, and submitted RFPs whose expected award date has passed.
   - Suggested RFP tasks (set in Settings) are added with one click.
 - **Accounts**: built automatically from the company of each task and project (ignoring case and
   accents), or created by hand with **New account**. Each account gathers what is on you, what is
@@ -52,8 +58,10 @@ place. Everything is stored in a local SQLite database: no account, no cloud.
   that name it, and notes. Naming a partner (or one of its aliases) anywhere links it to its page;
   nothing is stored on the task. The top partners by HubSpot deals can be imported in one go.
 - **Stats**: completed items, touches and replies per week, reply rate and time, follow-ups by age,
-  touches by channel, most active accounts, projects by region, **why projects and RFPs are lost**
-  (by reason, with the amount lost) and results per partner (win rate, amount won and in progress). Periods from 4 weeks to 1 year.
+  touches by channel, most active accounts, projects by region, **why projects and RFPs are won,
+  lost or declined** (click a reason to open those projects), results per **competitor** and per partner
+  (win rate, amount won and in progress). Closed projects count within the chosen period, from 4 weeks
+  to 2 years.
 - **Weeks**: for each ISO week, what was completed, touched and answered. **Copy summary** puts it on
   the clipboard as Markdown.
 - **Trash**: deleted items can be restored until you empty it.

@@ -1,11 +1,11 @@
 // Región, importe, filtros y orden de las PoCs y RFPs. Todo en el cliente: son decenas, no miles.
 
 import { useState } from 'react';
-import { pocAmount as sharedPocAmount, regionOf, rfpStage as sharedRfpStage, sumByCurrency } from '../../shared/pocs.js';
-export { LOST_REASONS, lostReasonLabel } from '../../shared/pocs.js';
+import { competitorsOf, outcomeOf, pocAmount as sharedPocAmount, pocCloseDate, reasonLabel, regionOf, rfpStage as sharedRfpStage, sumByCurrency } from '../../shared/pocs.js';
+export { OUTCOME_REASONS, outcomeOf, pocCloseDate, reasonLabel, RECONTACT_REASONS } from '../../shared/pocs.js';
 import { daysBetween } from '../../shared/dates.js';
 import { fold } from '../../shared/quickparse.js';
-import type { BlockerOwner, Item, Poc, PocKind, RfpStage } from '../api/types';
+import type { BlockerOwner, Item, Outcome, Poc, PocKind, RfpStage } from '../api/types';
 import { money } from './format';
 
 export type Region = 'iberia' | 'latam' | 'none';
@@ -23,6 +23,17 @@ export const RFP_STAGE_LABEL: Record<RfpStage, string> = {
 	lost: 'Perdida',
 	declined: 'Descartada',
 };
+
+/** «Presupuesto / precio, Faltan funcionalidades · frente a Rival 1» (null si no hay nada apuntado). */
+export const outcomeWhy = (outcome: Outcome, why: { reasons?: string[] | null; competitor?: string | null } | null | undefined) =>
+	[(why?.reasons ?? []).map((k) => reasonLabel(outcome, k)).join(', '), why?.competitor && `frente a ${why.competitor}`].filter(Boolean).join(' · ') || null;
+
+/** La razón principal y cuántas más: «Presupuesto / precio +1». */
+export function mainReason(p: Poc) {
+	const outcome = outcomeOf(p);
+	if (!outcome || !p.outcome_reasons.length) return null;
+	return reasonLabel(outcome, p.outcome_reasons[0]) + (p.outcome_reasons.length > 1 ? ` +${p.outcome_reasons.length - 1}` : '');
+}
 
 /** En curso: activa, en pausa o finalizada (la prueba terminó, pero el cliente aún no ha decidido). */
 export const isOpenPoc = (p: Pick<Poc, 'status'>) => p.status === 'active' || p.status === 'paused' || p.status === 'finished';
@@ -167,21 +178,43 @@ export interface PocFilterState {
 	status: StatusFilter;
 	country: string;
 	owner: string;
+	partner: string;
+	/** Desenlace y razón: «lost:budget». Con «lost:none», las que no tienen ninguna apuntada. */
+	reason: string;
+	// Los tres siguientes solo se ponen al llegar desde Estadísticas.
+	competitor: string;
+	region: '' | Region;
+	/** Cerradas desde esta fecha, incluida. */
+	from: string;
 }
 
-export const EMPTY_FILTERS: PocFilterState = { q: '', status: 'all', country: '', owner: '' };
-export const hasFilters = (f: PocFilterState) => !!(f.q || f.status !== 'all' || f.country || f.owner);
+export const EMPTY_FILTERS: PocFilterState = { q: '', status: 'all', country: '', owner: '', partner: '', reason: '', competitor: '', region: '', from: '' };
+export const hasFilters = (f: PocFilterState) => (Object.keys(EMPTY_FILTERS) as (keyof PocFilterState)[]).some((k) => f[k] !== EMPTY_FILTERS[k]);
+
+function matchesReason(p: Poc, reason: string) {
+	const [outcome, key] = reason.split(':');
+	return outcomeOf(p) === outcome && (key === 'none' ? !p.outcome_reasons.length : p.outcome_reasons.includes(key));
+}
 
 export function filterPocs(pocs: Poc[], f: PocFilterState) {
 	const q = fold(f.q.trim());
+	const closed = (p: Poc) => p.closed_at?.slice(0, 10) ?? '';
 	return pocs.filter(
 		(p) =>
 			(f.status === 'all' || stateOf(p) === f.status) &&
 			(!f.country || p.country === f.country) &&
 			(!f.owner || (p.owner ?? '') === f.owner) &&
-			(!q || fold(`${p.name} ${p.company ?? ''} ${p.partner ?? ''} ${p.owner ?? ''} ${p.tender_ref ?? ''}`).includes(q)),
+			(!f.partner || (p.partner ?? '') === f.partner) &&
+			(!f.reason || matchesReason(p, f.reason)) &&
+			(!f.competitor || competitorsOf(p).some((c) => fold(c) === fold(f.competitor))) &&
+			(!f.region || regionOf(p.country) === f.region) &&
+			(!f.from || closed(p) >= f.from) &&
+			(!q || fold(`${p.name} ${p.company ?? ''} ${p.partner ?? ''} ${p.owner ?? ''} ${p.competitor ?? ''} ${p.tender_ref ?? ''}`).includes(q)),
 	);
 }
+
+/** La fecha de la columna «Cierre»: cuándo se cerró o, si sigue en curso, cuándo se espera. */
+export const closeDateOf = (p: Poc) => (outcomeOf(p) ? (p.closed_at?.slice(0, 10) ?? null) : pocCloseDate(p));
 
 export type SortKey = 'amount' | 'start' | 'target_end' | 'deadline' | 'award' | 'created' | 'close' | 'progress' | 'activity' | 'name';
 export interface PocSort {
@@ -237,7 +270,7 @@ const sortValue = (p: Poc, key: SortKey): number | string | null => {
 		case 'created':
 			return p.created_at;
 		case 'close':
-			return p.hubspot_close_date;
+			return closeDateOf(p);
 		case 'progress':
 			return p.total ? p.done / p.total : null;
 		case 'activity':

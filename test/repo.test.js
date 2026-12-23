@@ -233,7 +233,7 @@ test('migración 012: rehacer la tabla de PoCs no borra sus tareas, contactos ni
 	const before = ['items', 'poc_admins', 'activity', 'pocs'].map(count);
 	db.pragma('user_version = 11');
 	migrate(db);
-	assert.equal(db.pragma('user_version', { simple: true }), 18);
+	assert.equal(db.pragma('user_version', { simple: true }), 19);
 	assert.deepEqual(['items', 'poc_admins', 'activity', 'pocs'].map(count), before);
 	assert.equal(db.pragma('foreign_keys', { simple: true }), 1, 'las claves foráneas vuelven a estar activas');
 	assert.equal(r.getPoc(poc.id).poc.partner, 'Partner 4');
@@ -1329,45 +1329,193 @@ test('estadísticas de preventa y RFPs: carga por owner, bloqueos, plazos y tasa
 	assert.equal(sEs.presales.blockers.resolved, 0);
 });
 
-test('motivo de pérdida: se elige al perderla, se puede cambiar, se borra al reabrir y sale en estadísticas', () => {
+test('razones de pérdida: varias, la primera es la principal; se cambian, se borran al reabrir y salen en estadísticas', () => {
 	const a = repo.createPoc({ name: 'PoC A', country: 'ES', amount: 10000, currency: 'EUR' });
 	const b = repo.createPoc({ name: 'PoC B', country: 'MX', amount: 5000, currency: 'USD' });
 	const c = repo.createPoc({ name: 'PoC C', country: 'ES' });
 	const r = repo.createPoc({ kind: 'rfp', name: 'RFP X', country: 'ES', amount: 30000, currency: 'EUR' });
 
-	assert.throws(() => repo.setPocStatus(a.id, { status: 'lost', lost_reason: 'caro' }), /Motivo de pérdida no válido/);
-	let p = repo.setPocStatus(a.id, { status: 'lost', lost_reason: 'budget', lost_reason_note: 'Se iban un 30% por encima' });
-	assert.equal(p.lost_reason, 'budget');
-	assert.equal(p.lost_reason_note, 'Se iban un 30% por encima');
+	assert.throws(() => repo.setPocStatus(a.id, { status: 'lost', reasons: ['caro'] }), /Razón no válida/);
+	assert.equal(repo.getPoc(a.id).poc.status, 'active', 'con una razón no válida no cambia nada');
+	let p = repo.setPocStatus(a.id, { status: 'lost', reasons: ['budget', 'features', 'budget'], note: 'Se iban un 30% por encima' });
+	assert.deepEqual(p.outcome_reasons, ['budget', 'features']);
+	assert.equal(p.outcome_note, 'Se iban un 30% por encima');
 	const lostEntry = () => repo.getPoc(a.id).activity.find((x) => x.kind === 'lost');
-	assert.deepEqual(lostEntry().meta, { reason: 'budget' });
+	assert.deepEqual(lostEntry().meta, { reasons: ['budget', 'features'] });
 	assert.equal(lostEntry().body, 'Se iban un 30% por encima');
 
-	p = repo.setLostReason(a.id, { lost_reason: 'competitor', lost_reason_note: '' });
-	assert.equal(p.lost_reason, 'competitor');
-	assert.equal(p.lost_reason_note, null);
-	assert.deepEqual(lostEntry().meta, { reason: 'competitor' }, 'el historial sigue al motivo vigente');
+	p = repo.setOutcome(a.id, { reasons: ['competitor', 'budget'], note: '', competitor: ' Rival 1 ,Rival 2, Rival 1' });
+	assert.deepEqual(p.outcome_reasons, ['competitor', 'budget']);
+	assert.equal(p.outcome_note, null);
+	assert.equal(p.competitor, 'Rival 1, Rival 2');
+	assert.deepEqual(lostEntry().meta, { reasons: ['competitor', 'budget'], competitor: 'Rival 1, Rival 2' }, 'el historial sigue a lo vigente');
 	assert.equal(lostEntry().body, null);
 	assert.equal(repo.getPoc(a.id).activity.filter((x) => x.kind === 'lost').length, 1);
 
-	repo.setPocStatus(b.id, { status: 'lost', lost_reason: 'budget' });
-	repo.setPocStatus(c.id, { status: 'lost' }); // sin motivo
-	assert.throws(() => repo.setLostReason(r.id, { lost_reason: 'budget' }), /perdida/);
-	repo.setPocStatus(r.id, { status: 'lost', lost_reason: 'technical' });
+	repo.setPocStatus(b.id, { status: 'lost', reasons: ['budget'] });
+	repo.setPocStatus(c.id, { status: 'lost' }); // sin razones
+	assert.throws(() => repo.setOutcome(r.id, { reasons: ['budget'] }), /ganada, perdida o descartada/);
+	repo.setPocStatus(r.id, { status: 'lost', reasons: ['technical'], competitor: 'rival 1' });
 
 	const s = repo.stats(12);
 	assert.deepEqual(
-		s.poc_lost_reasons.map((x) => [x.reason, x.n]),
-		[['budget', 1], ['competitor', 1], ['none', 1]],
+		s.poc_reasons.lost.map((x) => [x.reason, x.n, x.main]),
+		[['budget', 2, 1], ['competitor', 1, 1], ['none', 1, 1]],
 	);
-	assert.deepEqual(s.poc_lost_reasons[0].pocs.map((x) => x.name), ['PoC B']);
-	assert.deepEqual(s.rfps.lost_reasons.map((x) => [x.reason, x.n]), [['technical', 1]]);
-	assert.deepEqual(repo.stats(12, 'iberia').poc_lost_reasons.map((x) => x.reason), ['competitor', 'none'], 'respeta la región');
+	assert.deepEqual(s.poc_reasons.lost[0].amounts, [{ currency: 'USD', value: 5000 }], 'el importe solo cuenta en la principal');
+	assert.deepEqual(s.poc_reasons.lost[1].amounts, [{ currency: 'EUR', value: 10000 }]);
+	assert.deepEqual(s.rfps.reasons.lost.map((x) => [x.reason, x.n]), [['technical', 1]]);
+	assert.deepEqual(s.competitors.map((x) => [x.name, x.lost, x.pocs, x.rfps]), [['Rival 1', 2, 1, 1], ['Rival 2', 1, 1, 0]]);
+	assert.deepEqual(repo.suggestions().competitors, ['Rival 1', 'Rival 2']);
+	assert.deepEqual(repo.stats(12, 'latam').poc_reasons.lost.map((x) => x.reason), ['budget'], 'respeta la región');
 
 	p = repo.setPocStatus(a.id, { status: 'active' });
-	assert.equal(p.lost_reason, null, 'al reabrirla se borra el motivo');
-	p = repo.setPocStatus(r.id, { status: 'declined' });
-	assert.equal(p.lost_reason, null, 'una RFP descartada no lleva motivo de pérdida');
+	assert.deepEqual(p.outcome_reasons, [], 'al reabrirla se borran las razones');
+	assert.equal(p.competitor, 'Rival 1, Rival 2', 'el competidor se conserva');
+});
+
+test('razones al ganar y al descartar: cada desenlace tiene su lista', () => {
+	const a = repo.createPoc({ name: 'PoC A', country: 'ES' });
+	const r = repo.createPoc({ kind: 'rfp', name: 'RFP X', country: 'ES' });
+	repo.setPocStatus(a.id, { status: 'won', body: 'Firmado' });
+	let p = repo.setOutcome(a.id, { reasons: ['usability', 'price'] });
+	assert.deepEqual(p.outcome_reasons, ['usability', 'price']);
+	const entry = repo.getPoc(a.id).activity.find((x) => x.kind === 'won');
+	assert.equal(entry.body, 'Firmado', 'sin detalle nuevo, el del historial se queda');
+	assert.deepEqual(entry.meta, { reasons: ['usability', 'price'] });
+	assert.throws(() => repo.setOutcome(a.id, { reasons: ['no_decision'] }), /Razón no válida/);
+
+	p = repo.setPocStatus(r.id, { status: 'declined', reasons: ['directed'] });
+	assert.deepEqual(p.outcome_reasons, ['directed']);
+	const s = repo.stats(12);
+	assert.deepEqual(s.poc_reasons.won.map((x) => x.reason), ['usability', 'price']);
+	assert.deepEqual(s.rfps.reasons.declined.map((x) => x.reason), ['directed']);
+	p = repo.setPocStatus(r.id, { status: 'lost' });
+	assert.deepEqual(p.outcome_reasons, [], 'al cambiar de desenlace las razones de antes no valen');
+});
+
+test('migración 019: el motivo único de antes pasa a ser la razón principal, también en el historial', () => {
+	const db = openDb(':memory:');
+	const r = createRepo(db, { now: () => clock });
+	const poc = r.createPoc({ name: 'Empresa 25' });
+	r.setPocStatus(poc.id, { status: 'lost', reasons: ['timing'], note: 'En 2027' });
+	// Se deja la base como estaba en la 018.
+	db.exec('DROP VIEW v_week_log');
+	for (const c of ['outcome_reasons', 'outcome_note', 'competitor', 'expected_close_date']) db.exec(`ALTER TABLE pocs DROP COLUMN ${c}`);
+	db.exec(`ALTER TABLE pocs ADD COLUMN lost_reason TEXT; ALTER TABLE pocs ADD COLUMN lost_reason_note TEXT;
+		UPDATE pocs SET lost_reason = 'timing', lost_reason_note = 'En 2027';
+		UPDATE activity SET meta = '{"reason":"timing"}' WHERE kind = 'lost'`);
+	db.pragma('user_version = 18');
+	migrate(db);
+	const d = r.getPoc(poc.id);
+	assert.deepEqual(d.poc.outcome_reasons, ['timing']);
+	assert.equal(d.poc.outcome_note, 'En 2027');
+	assert.deepEqual(d.activity.find((x) => x.kind === 'lost').meta, { reasons: ['timing'] });
+	assert.deepEqual(r.getWeek('2026-W44').poc_events[0].meta, { reasons: ['timing'] }, 'y llega al resumen de la semana');
+});
+
+test('al cerrar: las tareas abiertas se completan, se borran, pasan a la cuenta o se dejan', () => {
+	const make = (name, company = name) => {
+		const poc = repo.createPoc({ name, company });
+		const todo = repo.createItem({ category: 'poc', poc_id: poc.id, title: 'Enviar oferta' });
+		const sub = repo.createItem({ parent_id: todo.id, title: 'Pedir precios' });
+		const chase = repo.createItem({ category: 'poc', poc_id: poc.id, title: 'Preguntar' });
+		repo.touchItem(chase.id, { channel: 'email' });
+		return { poc, todo, sub, chase };
+	};
+	const item = (x) => repo.getItem(x.id).item;
+
+	const a = make('Empresa A');
+	repo.setPocStatus(a.poc.id, { status: 'won', open_tasks: 'complete' });
+	assert.deepEqual([item(a.todo).state, item(a.sub).state, item(a.chase).state], ['done', 'done', 'done']);
+
+	const b = make('Empresa B');
+	repo.setPocStatus(b.poc.id, { status: 'lost', open_tasks: 'delete' });
+	assert.ok(item(b.todo).deleted_at && item(b.chase).deleted_at, 'a la papelera');
+
+	const c = make('Empresa C');
+	repo.setPocStatus(c.poc.id, { status: 'lost', open_tasks: 'account' });
+	assert.deepEqual([item(c.todo).category, item(c.todo).company, item(c.todo).poc_id], ['task', 'Empresa C', null]);
+	assert.deepEqual([item(c.chase).category, item(c.chase).state], ['followup', 'waiting'], 'lo que se perseguía sigue como follow-up');
+	assert.equal(item(c.sub).poc_id, null, 'las subtareas van con su tarea');
+
+	const d = make('Empresa D');
+	repo.setPocStatus(d.poc.id, { status: 'won' });
+	assert.equal(item(d.todo).state, 'todo', 'sin decir nada, se quedan');
+	assert.equal(item(d.todo).poc_id, d.poc.id);
+
+	const e = make('Sin empresa', '');
+	assert.throws(() => repo.setPocStatus(e.poc.id, { status: 'lost', open_tasks: 'account' }), /empresa/);
+	assert.equal(repo.getPoc(e.poc.id).poc.status, 'active', 'si no se puede, no se cierra a medias');
+	assert.throws(() => repo.setPocStatus(e.poc.id, { status: 'lost', open_tasks: 'quemar' }), /tareas abiertas/);
+});
+
+test('al perderla se puede programar el follow-up para retomarla', () => {
+	const poc = repo.createPoc({ name: 'Empresa A', company: 'Empresa A' });
+	repo.addPocAdmin(poc.id, { name: 'Nombre 1', kind: 'main' });
+	repo.setPocStatus(poc.id, { status: 'lost', reasons: ['timing'], recontact_date: '2027-01-26' });
+	const [fup] = repo.listItems('followups').items;
+	assert.deepEqual([fup.title, fup.company, fup.contact, fup.due_date, fup.poc_id], ['Retomar Empresa A', 'Empresa A', 'Nombre 1', '2027-01-26', null]);
+	assert.match(fup.notes, /Aplazado/);
+	const other = repo.createPoc({ name: 'Empresa B' });
+	assert.throws(() => repo.setPocStatus(other.id, { status: 'won', recontact_date: '2027-01-26' }), /perdida/);
+});
+
+test('estadísticas: lo concluido cuenta solo si se cerró en el periodo; lo que está en curso, siempre', () => {
+	at('2026-03-02T10:00:00');
+	const old = repo.createPoc({ name: 'Vieja', country: 'ES', partner: 'Partner 1', amount: 1000, currency: 'EUR' });
+	const live = repo.createPoc({ name: 'En curso', country: 'ES', partner: 'Partner 1' });
+	const rfp = repo.createPoc({ kind: 'rfp', name: 'RFP vieja', country: 'ES' });
+	repo.setPocStatus(old.id, { status: 'won', reasons: ['price'], competitor: 'Rival 1' });
+	repo.setPocStatus(rfp.id, { status: 'lost', reasons: ['budget'] });
+	at('2026-10-26T10:00:00');
+	repo.setPocStatus(repo.createPoc({ name: 'Nueva', country: 'ES', partner: 'Partner 1' }).id, { status: 'lost', reasons: ['budget'] });
+
+	const short = repo.stats(12);
+	assert.deepEqual([short.pocs.active, short.pocs.won, short.pocs.lost, short.pocs.win_rate], [1, 0, 1, 0]);
+	assert.deepEqual([short.rfps.lost, short.competitors.length, short.partners[0].won, short.partners[0].open], [0, 0, 0, 1]);
+	const long = repo.stats(52);
+	assert.deepEqual([long.pocs.active, long.pocs.won, long.pocs.lost, long.pocs.win_rate], [1, 1, 1, 50]);
+	assert.deepEqual([long.rfps.lost, long.competitors[0].won, long.partners[0].won], [1, 1, 1]);
+	assert.ok(live);
+});
+
+test('pausa: la fecha para retomarla tiene que ser futura y se puede cambiar', () => {
+	const poc = repo.createPoc({ name: 'Empresa A' });
+	assert.throws(() => repo.setPocStatus(poc.id, { status: 'paused', paused_until: '2026-10-26' }), /posterior a hoy/);
+	repo.setPocStatus(poc.id, { status: 'paused', paused_until: '2026-11-10' });
+	assert.equal(repo.setPocStatus(poc.id, { status: 'paused', paused_until: '2026-12-01' }).paused_until, '2026-12-01');
+	at('2026-12-01T08:00:00');
+	assert.equal(repo.housekeeping(), 1);
+	assert.equal(repo.getPoc(poc.id).poc.status, 'active');
+});
+
+test('cierre previsto a mano: sale en «Cierres previstos por mes»; el del deal enlazado manda', () => {
+	const poc = repo.createPoc({ name: 'Empresa A', country: 'ES' });
+	assert.throws(() => repo.updatePoc(poc.id, { expected_close_date: 'pronto' }), /cierre prevista/);
+	assert.equal(repo.updatePoc(poc.id, { expected_close_date: '2026-12-15' }).expected_close_date, '2026-12-15');
+	const month = (m) => repo.stats(12).closes.find((c) => c.month === m).iberia;
+	assert.equal(month('2026-12'), 1);
+	repo.applyHubspotDeal(poc.id, { id: '1', name: 'Deal', closeDate: '2027-01-20' });
+	assert.deepEqual([month('2026-12'), month('2027-01')], [0, 1]);
+});
+
+test('decisiones pendientes: PoCs finalizadas hace días y RFPs con la adjudicación pasada', () => {
+	const poc = repo.createPoc({ name: 'Empresa A', company: 'Empresa A', country: 'ES' });
+	const rfp = repo.createPoc({ kind: 'rfp', name: 'RFP 1', company: 'Empresa B', country: 'ES', award_date: '2026-10-30' });
+	const draft = repo.createPoc({ kind: 'rfp', name: 'RFP sin presentar', country: 'ES', award_date: '2026-10-30' });
+	repo.setPocStatus(poc.id, { status: 'finished' });
+	repo.setPocStatus(rfp.id, { status: 'submitted' });
+	at('2026-10-30T10:00:00');
+	assert.deepEqual(repo.pendingDecisions(), [], 'el mismo día todavía no');
+	at('2026-11-10T10:00:00');
+	assert.deepEqual(repo.pendingDecisions().map((x) => [x.id, x.since, x.days]), [[poc.id, '2026-10-26', 15], [rfp.id, '2026-10-30', 11]]);
+	assert.ok(!repo.stalePocs().some((x) => x.id === rfp.id), 'no sale además como «sin movimiento»');
+	assert.ok(repo.stalePocs().some((x) => x.id === draft.id));
+
+	repo.snoozeStalePoc(rfp.id, '2026-11-17');
+	repo.createItem({ category: 'followup', title: 'Preguntar', company: 'Empresa A', due_date: '2026-11-12' });
+	assert.deepEqual(repo.pendingDecisions(), [], 'ni lo silenciado ni lo que ya tiene algo con fecha');
 });
 
 test('IDs de HubSpot en Ajustes: solo números, y sin owner no se buscan deals', async () => {

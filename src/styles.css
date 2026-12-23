@@ -220,3 +220,8 @@ input[type='datetime-local']::-webkit-calendar-picker-indicator {
 		opacity: 1;
 	}
 }
+
+/* Texto secundario de los avisos: el de sonner es gris oscuro fijo y no se lee sobre el tema oscuro. */
+[data-sonner-toast] [data-description] {
+	color: var(--fg-2) !important;
+}

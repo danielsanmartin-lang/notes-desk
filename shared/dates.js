@@ -30,6 +30,16 @@ export function addDays(s, n) {
 }
 
 /** Días de a a b (b - a). Redondea para absorber los cambios de hora. */
+/** Suma meses; si el mes no tiene ese día, el último (31 ene + 1 mes = 28 feb). */
+export function addMonths(s, n) {
+	const d = parseDate(s);
+	const day = d.getDate();
+	d.setDate(1);
+	d.setMonth(d.getMonth() + n);
+	d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+	return toDateStr(d);
+}
+
 export const daysBetween = (a, b) => Math.round((parseDate(b) - parseDate(a)) / DAY_MS);
 
 /** Si cae en sábado o domingo, lo pasa al lunes: un follow-up no se manda en fin de semana. */

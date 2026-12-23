@@ -3,16 +3,21 @@ import type { ReactNode } from 'react';
 import { toast } from 'sonner';
 import { formatDay, isoWeek, weekLabel } from '../../shared/dates.js';
 import { useToday, useWeek, useWeeks } from '../api/hooks';
-import type { Item, WeekDetail, WeekLogEntry } from '../api/types';
+import type { Item, Outcome, WeekDetail, WeekLogEntry } from '../api/types';
 import { ChannelIcon, EmptyState, PocDot } from '../components/bits';
 import { Button, SectionTitle } from '../components/ui';
 import { CHANNEL_LABEL, cx, plural } from '../lib/format';
+import { outcomeWhy } from '../lib/pocs';
 import { useUI } from '../lib/store';
 import { useListIds, ViewBody, ViewHeader } from './common';
 
 const POC_EVENT: Record<string, string> = { paused: 'En pausa', resumed: 'Reanudada', finished: 'Finalizada', won: 'Ganada', lost: 'Perdida' };
 const RFP_EVENT: Record<string, string> = { resumed: 'En preparación', submitted: 'Presentada', won: 'Adjudicada', lost: 'Perdida', declined: 'Descartada' };
-const eventLabel = (e: WeekLogEntry) => (e.poc_kind === 'rfp' ? RFP_EVENT : POC_EVENT)[e.kind] ?? e.kind;
+/** «Perdida (Presupuesto / precio, Faltan funcionalidades · frente a Rival 1)». */
+function eventLabel(e: WeekLogEntry) {
+	const why = outcomeWhy(e.kind as Outcome, e.meta);
+	return ((e.poc_kind === 'rfp' ? RFP_EVENT : POC_EVENT)[e.kind] ?? e.kind) + (why ? ` (${why})` : '');
+}
 
 /** Nombres de PoCs y RFPs de la semana; las RFPs, marcadas. */
 function projectNames(done: Item[], events: WeekLogEntry[]) {

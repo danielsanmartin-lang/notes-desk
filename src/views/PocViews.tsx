@@ -38,7 +38,7 @@ import {
 	useSettings,
 	useToday,
 } from '../api/hooks';
-import type { Item, Poc, PocKind, RfpStage } from '../api/types';
+import type { Item, Outcome, Poc, PocKind, RfpStage } from '../api/types';
 import { Chip, DueChip, EmptyState, PocDot, ProgressBar } from '../components/bits';
 import { StatTile } from '../components/charts';
 import { Composer } from '../components/Composer';
@@ -50,7 +50,8 @@ import { PocBlockers } from '../components/PocBlockers';
 import { PocPlan } from '../components/PocPlan';
 import { Documents } from '../components/Documents';
 import { MarkdownField } from '../components/MarkdownField';
-import { LostReasonDialog } from '../components/LostReasonDialog';
+import { CloseDialog } from '../components/CloseDialog';
+import { PauseDialog } from '../components/PauseDialog';
 import { DoneSection, Group, TaskList } from '../components/TaskList';
 import { Timeline } from '../components/Timeline';
 import {
@@ -70,6 +71,7 @@ import { openExternal } from '../lib/bridge';
 import { cx, flagEmoji, money, plural } from '../lib/format';
 import {
 	BLOCKER_OWNER_SHORT,
+	closeDateOf,
 	countryName,
 	deadlineInfo,
 	DEFAULT_DIR,
@@ -80,9 +82,13 @@ import {
 	hasFilters,
 	isClosed,
 	isOpenPoc,
-	lostReasonLabel,
+	mainReason,
 	openSince,
+	outcomeOf,
+	outcomeWhy,
 	pocAmount,
+	pocCloseDate,
+	reasonLabel,
 	region,
 	REGION_LABEL,
 	REGIONS,
@@ -212,7 +218,7 @@ function RfpCard({ poc, today }: { poc: Poc; today: string }) {
 				{closed && poc.closed_at ? (
 					<span className="text-fg-2">
 						{RFP_STAGE_LABEL[stage]} el {formatDay(poc.closed_at.slice(0, 10), today)}
-						{stage === 'lost' && poc.lost_reason && <span> · {lostReasonLabel(poc.lost_reason)}</span>}
+						{mainReason(poc) && <span> · {mainReason(poc)}</span>}
 					</span>
 				) : poc.next ? (
 					<div className="flex items-center gap-2">
@@ -238,6 +244,7 @@ function PocOnlyCard({ poc, today }: { poc: Poc; today: string }) {
 	const go = useUI((s) => s.go);
 	const idle = poc.last_activity_at ? daysBetween(poc.last_activity_at.slice(0, 10), today) : null;
 	const amount = pocAmount(poc);
+	const closeDate = pocCloseDate(poc);
 	return (
 		<motion.button
 			layout
@@ -267,7 +274,7 @@ function PocOnlyCard({ poc, today }: { poc: Poc; today: string }) {
 				<span className={cx('text-[19px] leading-6 font-semibold', !amount && 'text-[13px] font-normal text-fg-3')}>
 					{formatAmount(amount) ?? 'Sin importe'}
 				</span>
-				{poc.hubspot_close_date && <span className="shrink-0 text-[11.5px] text-fg-3">Cierre {formatDay(poc.hubspot_close_date, today)}</span>}
+				{closeDate && isOpenPoc(poc) && <span className="shrink-0 text-[11.5px] text-fg-3">Cierre {formatDay(closeDate, today)}</span>}
 			</div>
 			<div className="mt-2 flex flex-wrap gap-1.5">
 				<StatusChip poc={poc} today={today} />
@@ -317,8 +324,8 @@ function PocOnlyCard({ poc, today }: { poc: Poc; today: string }) {
 				{(poc.status === 'won' || poc.status === 'lost') && poc.closed_at ? (
 					<span className="text-fg-2">
 						{poc.status === 'won' ? 'Ganada' : 'Perdida'} el {formatDay(poc.closed_at.slice(0, 10), today)}
-						{poc.status === 'lost' && poc.lost_reason && <span> · {lostReasonLabel(poc.lost_reason)}</span>}
-						{poc.start_date && <span className="text-fg-3"> · {Math.max(0, daysBetween(poc.start_date, poc.closed_at.slice(0, 10)))} días de PoC</span>}
+						{mainReason(poc) && <span> · {mainReason(poc)}</span>}
+						{poc.start_date && <span className="text-fg-3"> · {Math.max(0, daysBetween(poc.start_date, (poc.finished_at ?? poc.closed_at).slice(0, 10)))} días de PoC</span>}
 					</span>
 				) : poc.next ? (
 					<div className="flex items-center gap-2">
@@ -391,6 +398,7 @@ function PocTable({ kind, pocs, today, sort, onSort }: { kind: PocKind; pocs: Po
 			</div>
 			{pocs.map((p) => {
 				const amount = pocAmount(p);
+				const closeDate = closeDateOf(p);
 				return (
 					<button
 						key={p.id}
@@ -412,6 +420,11 @@ function PocTable({ kind, pocs, today, sort, onSort }: { kind: PocKind; pocs: Po
 						</span>
 						<span className="min-w-0 space-y-1">
 							<StatusChip poc={p} today={today} />
+							{mainReason(p) && (
+								<span className="block truncate text-[11px] text-fg-3" title={outcomeWhy(outcomeOf(p)!, { reasons: p.outcome_reasons, competitor: p.competitor }) ?? undefined}>
+									{mainReason(p)}
+								</span>
+							)}
 							{p.open_blockers_count > 0 && (
 								<Chip tone="danger" icon={<ShieldAlert />}>
 									{p.open_blockers_count === 1 ? 'Bloqueada' : `${p.open_blockers_count} bloqueos`}
@@ -443,7 +456,7 @@ function PocTable({ kind, pocs, today, sort, onSort }: { kind: PocKind; pocs: Po
 						)}
 						<span className={cx('text-right font-semibold tabular-nums', !amount && 'font-normal text-fg-3')}>{formatAmount(amount) ?? '—'}</span>
 						<span className="text-fg-2">
-							{rfp ? (p.award_date ? formatDay(p.award_date, today) : '—') : p.hubspot_close_date ? formatDay(p.hubspot_close_date, today) : '—'}
+							{rfp ? (p.award_date ? formatDay(p.award_date, today) : '—') : closeDate ? formatDay(closeDate, today) : '—'}
 						</span>
 						<span className="flex items-center gap-2">
 							<span className="w-12">
@@ -609,6 +622,7 @@ function PocBoard({ kind, closed }: { kind: PocKind; closed: boolean }) {
 					<>
 						<PocFilters
 							kind={kind}
+							closed={closed}
 							pocs={base}
 							filters={filters}
 							onFilters={setFilters}
@@ -1075,13 +1089,13 @@ function RfpStageMenu({
 	poc,
 	onDelete,
 	onPickSubmitDate,
-	onLost,
+	onClose,
 }: {
 	poc: Poc;
 	onDelete: () => void;
 	onPickSubmitDate: () => void;
-	/** Abre el diálogo del motivo de pérdida (para marcarla como perdida o, si ya lo está, cambiar el motivo). */
-	onLost: () => void;
+	/** Abre el diálogo de cierre (para adjudicarla, perderla o descartarla o, si ya lo está, cambiar por qué). */
+	onClose: (outcome: Outcome) => void;
 }) {
 	const a = useActions();
 	const stage = rfpStage(poc);
@@ -1111,30 +1125,51 @@ function RfpStageMenu({
 					Cambiar fecha de presentación…
 				</MenuItem>
 			)}
-			{stage !== 'won' && (
-				<MenuItem
-					icon={<Award />}
-					onSelect={async () => {
-						await set('won');
-						toast.success(`¡${poc.name} adjudicada!`);
-					}}
-				>
-					Marcar como adjudicada
-				</MenuItem>
-			)}
-			<MenuItem icon={<ThumbsDown />} onSelect={() => setTimeout(onLost, 0)}>
-				{stage !== 'lost' ? 'Marcar como perdida…' : poc.lost_reason ? 'Cambiar motivo de pérdida…' : 'Apuntar motivo de pérdida…'}
+			<MenuItem icon={<Award />} onSelect={() => onClose('won')}>
+				{stage === 'won' ? 'Cambiar por qué se ganó…' : 'Marcar como adjudicada…'}
 			</MenuItem>
-			{stage !== 'declined' && (
-				<MenuItem icon={<Ban />} onSelect={() => set('declined')}>
-					Descartar (no nos presentamos)
-				</MenuItem>
-			)}
+			<MenuItem icon={<ThumbsDown />} onSelect={() => onClose('lost')}>
+				{stage === 'lost' ? 'Cambiar por qué se perdió…' : 'Marcar como perdida…'}
+			</MenuItem>
+			<MenuItem icon={<Ban />} onSelect={() => onClose('declined')}>
+				{stage === 'declined' ? 'Cambiar por qué se descartó…' : 'Descartar (no nos presentamos)…'}
+			</MenuItem>
 			<MenuSeparator />
 			<MenuItem icon={<Trash2 />} danger onSelect={onDelete}>
 				Borrar RFP
 			</MenuItem>
 		</>
+	);
+}
+
+const OUTCOME_BANNER: Record<Outcome, { box: string; icon: ReactNode; label: (rfp: boolean) => string }> = {
+	won: { box: 'bg-ok-soft', icon: <Trophy className="mt-px size-4 shrink-0 text-ok" />, label: (rfp) => (rfp ? 'RFP adjudicada' : 'PoC ganada') },
+	lost: { box: 'bg-danger-soft', icon: <ThumbsDown className="mt-px size-4 shrink-0 text-danger" />, label: (rfp) => (rfp ? 'RFP perdida' : 'PoC perdida') },
+	declined: { box: 'bg-hover', icon: <Ban className="mt-px size-4 shrink-0 text-fg-2" />, label: () => 'RFP descartada' },
+};
+
+/** Cómo terminó y por qué: la razón principal en negrita, las demás, contra quién y el detalle. */
+function OutcomeBanner({ poc, outcome, today, onEdit }: { poc: Poc; outcome: Outcome; today: string; onEdit: () => void }) {
+	const b = OUTCOME_BANNER[outcome];
+	const [main, ...rest] = poc.outcome_reasons;
+	const more = outcomeWhy(outcome, { reasons: rest, competitor: outcome === 'declined' ? null : poc.competitor });
+	return (
+		<div className={cx('mb-4 flex items-start gap-3 rounded-xl px-3.5 py-2.5 text-[12.5px]', b.box)}>
+			{b.icon}
+			<div className="min-w-0 flex-1">
+				<div>
+					{b.label(poc.kind === 'rfp')}
+					{poc.closed_at && ` el ${formatDay(poc.closed_at.slice(0, 10), today)}`}
+					{' · '}
+					{main ? <b className="font-semibold">{reasonLabel(outcome, main)}</b> : <span className="text-fg-2">sin razones apuntadas</span>}
+					{more && <span>{rest.length ? `, ${more}` : ` · ${more}`}</span>}
+				</div>
+				{poc.outcome_note && <div className="selectable mt-0.5 whitespace-pre-wrap text-fg-2">{poc.outcome_note}</div>}
+			</div>
+			<Button size="xs" onClick={onEdit}>
+				{main ? 'Cambiar' : 'Apuntar por qué'}
+			</Button>
+		</div>
 	);
 }
 
@@ -1147,7 +1182,8 @@ export function PocView({ id }: { id: number }) {
 	const select = useUI((s) => s.select);
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	const [submitPicker, setSubmitPicker] = useState(false);
-	const [lostDialog, setLostDialog] = useState<'mark' | 'edit' | null>(null);
+	const [closing, setClosing] = useState<Outcome | null>(null);
+	const [pausing, setPausing] = useState(false);
 	const [noteText, setNoteText] = useState('');
 	const poc = data?.poc;
 	const name = useDraft(poc?.name, (v) => v && poc && a.updatePoc(poc.id, { name: v }));
@@ -1165,9 +1201,9 @@ export function PocView({ id }: { id: number }) {
 	const rfp = poc.kind === 'rfp';
 	const noun = rfp ? 'RFP' : 'PoC';
 	const live = isOpenPoc(poc);
-	const lost = poc.status === 'lost' && poc.close_reason !== 'declined';
+	const outcome = outcomeOf(poc) as Outcome | null;
 	// Desde un menú: abrir el diálogo cuando el menú ya se ha cerrado (si no, le devuelve el foco y lo cierra).
-	const openLost = () => setTimeout(() => setLostDialog(lost ? 'edit' : 'mark'), 0);
+	const openClose = (o: Outcome) => setTimeout(() => setClosing(o), 0);
 
 	const addNote = async () => {
 		if (!noteText.trim()) return;
@@ -1228,7 +1264,7 @@ export function PocView({ id }: { id: number }) {
 									poc={poc}
 									onDelete={() => setConfirmDelete(true)}
 									onPickSubmitDate={() => setSubmitPicker(true)}
-									onLost={openLost}
+									onClose={openClose}
 								/>
 							) : (
 								<>
@@ -1237,27 +1273,19 @@ export function PocView({ id }: { id: number }) {
 											Reactivar
 										</MenuItem>
 									)}
-									{poc.status !== 'paused' && (
-										<MenuItem icon={<Pause />} onSelect={() => a.setPocStatus(poc.id, { status: 'paused' })}>
-											Pausar
-										</MenuItem>
-									)}
+									<MenuItem icon={<Pause />} onSelect={() => setTimeout(() => setPausing(true), 0)}>
+										{poc.status === 'paused' ? 'Cambiar la pausa…' : 'Pausar…'}
+									</MenuItem>
 									{poc.status !== 'finished' && (
 										<MenuItem icon={<Flag />} onSelect={() => a.setPocStatus(poc.id, { status: 'finished' })}>
 											Marcar como finalizada
 										</MenuItem>
 									)}
-									<MenuItem
-										icon={<Trophy />}
-										onSelect={async () => {
-											await a.setPocStatus(poc.id, { status: 'won' });
-											toast.success(`¡${poc.name} ganada!`);
-										}}
-									>
-										Marcar como ganada
+									<MenuItem icon={<Trophy />} onSelect={() => openClose('won')}>
+										{outcome === 'won' ? 'Cambiar por qué se ganó…' : 'Marcar como ganada…'}
 									</MenuItem>
-									<MenuItem icon={<ThumbsDown />} onSelect={openLost}>
-										{!lost ? 'Marcar como perdida…' : poc.lost_reason ? 'Cambiar motivo de pérdida…' : 'Apuntar motivo de pérdida…'}
+									<MenuItem icon={<ThumbsDown />} onSelect={() => openClose('lost')}>
+										{outcome === 'lost' ? 'Cambiar por qué se perdió…' : 'Marcar como perdida…'}
 									</MenuItem>
 									<MenuSeparator />
 									<MenuItem icon={<Trash2 />} danger onSelect={() => setConfirmDelete(true)}>
@@ -1325,8 +1353,11 @@ export function PocView({ id }: { id: number }) {
 						<Pause className="size-4 text-warn" />
 						<span className="flex-1">
 							{poc.paused_until ? `En pausa hasta el ${formatDay(poc.paused_until, today)}.` : 'En pausa.'} Sus tareas no salen en Inicio ni en
-							Próximos hasta que la reactives; los días abierta siguen contando.
+							Agenda hasta que {poc.paused_until ? 'se reactive' : 'la reactives'}; los días abierta siguen contando.
 						</span>
+						<Button size="xs" icon={<CalendarDays className="size-3" />} onClick={() => setPausing(true)}>
+							{poc.paused_until ? 'Cambiar fecha' : 'Poner fecha'}
+						</Button>
 						<Button size="xs" icon={<Play className="size-3" />} onClick={() => a.setPocStatus(poc.id, { status: 'active' })}>
 							Reactivar
 						</Button>
@@ -1351,45 +1382,16 @@ export function PocView({ id }: { id: number }) {
 							. Está en
 							PoCs concluidas hasta que el cliente decida; sus tareas siguen en Inicio.
 						</span>
-						<Button
-							size="xs"
-							icon={<Trophy className="size-3" />}
-							onClick={async () => {
-								await a.setPocStatus(poc.id, { status: 'won' });
-								toast.success(`¡${poc.name} ganada!`);
-							}}
-						>
+						<Button size="xs" icon={<Trophy className="size-3" />} onClick={() => setClosing('won')}>
 							Ganada
 						</Button>
-						<Button size="xs" icon={<ThumbsDown className="size-3" />} onClick={() => setLostDialog('mark')}>
+						<Button size="xs" icon={<ThumbsDown className="size-3" />} onClick={() => setClosing('lost')}>
 							Perdida
 						</Button>
 					</div>
 				)}
 
-				{lost && (
-					<div className="mb-4 flex items-start gap-3 rounded-xl bg-danger-soft px-3.5 py-2.5 text-[12.5px]">
-						<ThumbsDown className="mt-px size-4 shrink-0 text-danger" />
-						<div className="min-w-0 flex-1">
-							<div>
-								{rfp ? 'RFP perdida' : 'PoC perdida'}
-								{poc.closed_at && ` el ${formatDay(poc.closed_at.slice(0, 10), today)}`}
-								{poc.lost_reason ? (
-									<>
-										{' · '}
-										<b className="font-semibold">{lostReasonLabel(poc.lost_reason)}</b>
-									</>
-								) : (
-									<span className="text-fg-2"> · sin motivo apuntado</span>
-								)}
-							</div>
-							{poc.lost_reason_note && <div className="selectable mt-0.5 whitespace-pre-wrap text-fg-2">{poc.lost_reason_note}</div>}
-						</div>
-						<Button size="xs" onClick={() => setLostDialog('edit')}>
-							{poc.lost_reason ? 'Cambiar motivo' : 'Apuntar motivo'}
-						</Button>
-					</div>
-				)}
+				{outcome && <OutcomeBanner poc={poc} outcome={outcome} today={today} onEdit={() => setClosing(outcome)} />}
 
 				{rfp ? <RfpFacts poc={poc} today={today} /> : <PocFacts poc={poc} today={today} />}
 				{!rfp && <PocBlockers poc={poc} blockers={data.blockers} today={today} />}
@@ -1458,7 +1460,8 @@ export function PocView({ id }: { id: number }) {
 				</div>
 			</ViewBody>
 
-			<LostReasonDialog poc={poc} open={lostDialog != null} mode={lostDialog ?? 'mark'} onOpenChange={(o) => !o && setLostDialog(null)} />
+			{closing && <CloseDialog poc={poc} outcome={closing} mode={closing === outcome ? 'edit' : 'mark'} open onOpenChange={(o) => !o && setClosing(null)} />}
+			<PauseDialog poc={poc} open={pausing} onOpenChange={setPausing} />
 
 			<Confirm
 				open={confirmDelete}

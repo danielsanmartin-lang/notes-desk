@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
 	addBusinessDays,
 	addDays,
+	addMonths,
 	businessDaysBetween,
 	daysBetween,
 	isoWeek,
@@ -65,4 +66,10 @@ test('días laborables entre dos fechas, sin fines de semana y, si se dice, sin 
 	assert.equal(businessDaysBetween('2026-11-30', '2026-12-10'), 8);
 	const off = (d) => ['2026-12-07', '2026-12-08'].includes(d) || [0, 6].includes(new Date(`${d}T12:00:00`).getDay());
 	assert.equal(businessDaysBetween('2026-11-30', '2026-12-10', off), 6);
+});
+
+test('addMonths: no se pasa de mes cuando el día no existe', () => {
+	assert.equal(addMonths('2026-12-23', 3), '2027-03-23');
+	assert.equal(addMonths('2026-08-31', 6), '2027-02-28');
+	assert.equal(addMonths('2026-11-30', 3), '2027-02-28');
 });

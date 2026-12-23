@@ -448,7 +448,7 @@ export function SettingsView() {
 				<Card
 					icon={<Snowflake />}
 					title="PoCs, RFPs y deals sin movimiento"
-					description="Inicio y el resumen diario avisan de las PoCs y RFPs en curso, y de las cuentas con deal abierto, que llevan estos días laborables sin nada nuevo (ni tarea, follow-up, toque, respuesta ni nota). No cuentan los fines de semana ni los festivos de donde está cada cuenta (su ubicación, en la ficha de la cuenta) ni los tuyos (Ajustes → Festivos). No avisan si ya tienen una tarea o follow-up pendiente con fecha."
+					description="Inicio y el resumen diario avisan de las PoCs y RFPs en curso, y de las cuentas con deal abierto, que llevan estos días laborables sin nada nuevo (ni tarea, follow-up, toque, respuesta ni nota). No cuentan los fines de semana ni los festivos de donde está cada cuenta (su ubicación, en la ficha de la cuenta) ni los tuyos (Ajustes → Festivos). No avisan si ya tienen una tarea o follow-up pendiente con fecha. Los días de las PoCs valen también para avisar de las finalizadas que siguen sin decisión."
 				>
 					<div className="space-y-2 text-[13px]">
 						{(

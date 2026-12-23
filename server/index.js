@@ -107,6 +107,7 @@ export function startServer({ repo, documents = null, releases = null, backups =
 	r.post('/pocs', (req, res) => res.status(201).json(repo.createPoc(req.body, { useTemplate: !!req.body?.use_template })));
 	r.get('/pocs/stale', (req, res) => res.json(repo.stalePocs()));
 	r.get('/pocs/plan-alerts', (req, res) => res.json(repo.pocPlanAlerts()));
+	r.get('/pocs/decisions', (req, res) => res.json(repo.pendingDecisions()));
 	r.get('/rfps/deadlines', (req, res) => res.json(repo.rfpDeadlines()));
 	r.post('/pocs/:id/stale-snooze', (req, res) => res.json(repo.snoozeStalePoc(id(req), req.body?.until ?? null)));
 	r.get('/pocs/:id', (req, res) => res.json(repo.getPoc(id(req))));
@@ -143,7 +144,7 @@ export function startServer({ repo, documents = null, releases = null, backups =
 		res.json({ ok: true });
 	});
 	r.post('/pocs/:id/status', (req, res) => res.json(repo.setPocStatus(id(req), req.body ?? {})));
-	r.post('/pocs/:id/lost-reason', (req, res) => res.json(repo.setLostReason(id(req), req.body ?? {})));
+	r.post('/pocs/:id/outcome', (req, res) => res.json(repo.setOutcome(id(req), req.body ?? {})));
 	r.post('/pocs/:id/note', (req, res) => res.status(201).json(repo.addNote({ poc_id: id(req), body: req.body?.body })));
 	r.post('/pocs/:id/admins', (req, res) => res.status(201).json(repo.addPocAdmin(id(req), req.body)));
 	r.patch('/poc-admins/:id', (req, res) => res.json(repo.updatePocAdmin(id(req), req.body)));

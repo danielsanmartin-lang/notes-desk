@@ -211,6 +211,8 @@ export interface BarRow {
 	label: string;
 	value: number;
 	color: string;
+	/** Lo que se lee en la punta en vez del número («5 de 8»). */
+	valueLabel?: string;
 	/** Detalle que aparece al pasar el ratón. */
 	detail?: string;
 	icon?: ReactNode;
@@ -246,7 +248,7 @@ export function HBars({ rows, max, labelWidth = 120 }: { rows: BarRow[]; max?: n
 								className="h-3 shrink-0 rounded-r-[4px] transition-[width] duration-500"
 								style={{ width: `${r.value ? Math.max(2, (r.value / top) * 85) : 0}%`, background: r.color }}
 							/>
-							<span className="shrink-0 text-[12px] font-medium tabular-nums">{r.value}</span>
+							<span className="shrink-0 text-[12px] font-medium tabular-nums">{r.valueLabel ?? r.value}</span>
 							{hover === r.id && r.detail && <span className="truncate text-[11.5px] text-fg-3">{r.detail}</span>}
 						</span>
 					</Tag>

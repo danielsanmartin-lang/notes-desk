@@ -39,7 +39,7 @@ export const RFP_STAGES = ['preparing', 'submitted', 'won', 'lost', 'declined'];
 /** ¿Sigue viva? (en curso: activa, en pausa o finalizada a la espera de decisión; concluida: ganada, perdida o descartada). */
 export const isOpenPoc = (p) => p.status === 'active' || p.status === 'paused' || p.status === 'finished';
 
-/** Motivos por los que se pierde una PoC o una RFP (en el orden en que se ofrecen). */
+/** Razones por las que se pierde una PoC o una RFP (en el orden en que se ofrecen). */
 export const LOST_REASONS = [
 	{ key: 'budget', label: 'Presupuesto / precio' },
 	{ key: 'competitor', label: 'Eligieron a la competencia' },
@@ -52,7 +52,45 @@ export const LOST_REASONS = [
 	{ key: 'other', label: 'Otro' },
 ];
 
-export const LOST_REASON_KEYS = LOST_REASONS.map((r) => r.key);
+/** Razones por las que se gana. */
+export const WON_REASONS = [
+	{ key: 'features', label: 'Funcionalidades' },
+	{ key: 'price', label: 'Precio / condiciones' },
+	{ key: 'results', label: 'Resultados de la prueba o la demo' },
+	{ key: 'usability', label: 'Facilidad de uso' },
+	{ key: 'support', label: 'Soporte y acompañamiento' },
+	{ key: 'compliance', label: 'Cumplimiento / normativa' },
+	{ key: 'partner', label: 'Recomendación del partner' },
+	{ key: 'relationship', label: 'Relación / confianza' },
+	{ key: 'other', label: 'Otro' },
+];
 
-/** Etiqueta del motivo de pérdida (o null si no tiene). */
-export const lostReasonLabel = (key) => LOST_REASONS.find((r) => r.key === key)?.label ?? null;
+/** Razones por las que se descarta una RFP (no nos presentamos). */
+export const DECLINED_REASONS = [
+	{ key: 'requirements', label: 'No cumplimos los requisitos' },
+	{ key: 'fit', label: 'No encaja con el producto' },
+	{ key: 'time', label: 'Sin tiempo para prepararla' },
+	{ key: 'budget', label: 'Presupuesto insuficiente' },
+	{ key: 'effort', label: 'No compensa el esfuerzo' },
+	{ key: 'directed', label: 'Dirigida a otro proveedor' },
+	{ key: 'terms', label: 'Condiciones del pliego' },
+	{ key: 'other', label: 'Otro' },
+];
+
+/** Razones de cada desenlace. */
+export const OUTCOME_REASONS = { won: WON_REASONS, lost: LOST_REASONS, declined: DECLINED_REASONS };
+
+/** Cómo terminó: ganada, perdida o descartada (null si sigue en curso). */
+export const outcomeOf = (p) => (p.status === 'won' ? 'won' : p.status === 'lost' ? (p.close_reason === 'declined' ? 'declined' : 'lost') : null);
+
+/** Etiqueta de una razón según el desenlace (o la clave, si es de una lista antigua). */
+export const reasonLabel = (outcome, key) => OUTCOME_REASONS[outcome]?.find((r) => r.key === key)?.label ?? key;
+
+/** Razones de pérdida tras las que tiene sentido volver más adelante. */
+export const RECONTACT_REASONS = ['timing', 'budget'];
+
+/** Los competidores de una PoC o RFP: el campo admite varios, separados por comas. */
+export const competitorsOf = (p) => [...new Set((p.competitor ?? '').split(/[,;]/).map((x) => x.trim()).filter(Boolean))];
+
+/** Cierre previsto: el del deal enlazado si lo tiene; si no, el que se puso a mano. */
+export const pocCloseDate = (p) => (p.hubspot_deal_id && p.hubspot_close_date ? p.hubspot_close_date.slice(0, 10) : (p.expected_close_date ?? null));

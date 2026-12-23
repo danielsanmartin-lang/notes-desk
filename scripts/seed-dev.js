@@ -130,11 +130,24 @@ repo.createPoc({ name: 'Piloto interno', company: 'Empresa 13', owner: 'Nombre 0
 at(-90);
 const ganada = repo.createPoc({ name: 'Empresa 14', company: 'Empresa 14', country: 'PT', owner: 'Nombre 11 Apellido 11', start_date: day(-80), amount: 18000, currency: 'EUR' });
 at(-20);
-repo.setPocStatus(ganada.id, { status: 'won', body: 'Firmado' });
+repo.setPocStatus(ganada.id, { status: 'won', note: 'Firmado', reasons: ['results', 'usability'], competitor: 'Rival 1' });
 at(-130);
 const perdida = repo.createPoc({ name: 'Empresa 15', company: 'Empresa 15', country: 'EC', owner: 'Nombre 0 Apellido 0', start_date: day(-120), amount: 30000, currency: 'USD' });
 at(-30);
-repo.setPocStatus(perdida.id, { status: 'lost', body: 'Eligen otro proveedor' });
+repo.setPocStatus(perdida.id, { status: 'lost', note: 'Eligen otro proveedor', reasons: ['competitor', 'budget'], competitor: 'Rival 1' });
+
+// Otra perdida por varias razones y una que terminó hace días y sigue sin decisión.
+at(-70);
+const perdida2 = repo.createPoc({ name: 'Empresa 19', company: 'Empresa 19', country: 'ES', partner: 'Partner 1', owner: 'Nombre 11 Apellido 11', start_date: day(-68), amount: 14000, currency: 'EUR' });
+at(-12);
+repo.setPocStatus(perdida2.id, { status: 'lost', reasons: ['budget', 'features', 'timing'], competitor: 'Rival 2' });
+at(-60);
+const sinDecision = repo.createPoc({ name: 'Empresa 20', company: 'Empresa 20', country: 'ES', owner: 'Nombre 0 Apellido 0', start_date: day(-58), amount: 9000, currency: 'EUR', expected_close_date: day(45) });
+at(-50);
+repo.createItem({ category: 'poc', poc_id: sinDecision.id, title: 'Enviar el informe final' });
+repo.createItem({ category: 'poc', poc_id: sinDecision.id, title: 'Pedir la decisión' });
+at(-20);
+repo.setPocStatus(sinDecision.id, { status: 'finished' });
 
 // ── RFPs ──
 at(-10);
@@ -168,6 +181,14 @@ const rfp3 = repo.createPoc({ kind: 'rfp', name: 'Licitación 3', company: 'Empr
 at(-95);
 repo.setPocStatus(rfp3.id, { status: 'submitted' });
 at(-60);
-repo.setPocStatus(rfp3.id, { status: 'won', body: 'Adjudicada' });
+repo.setPocStatus(rfp3.id, { status: 'won', note: 'Adjudicada' });
+at(-50);
+const rfp4 = repo.createPoc({ kind: 'rfp', name: 'Licitación 4', company: 'Empresa 21', country: 'ES', owner: 'Nombre 11 Apellido 11', submission_deadline: day(-30), award_date: day(-6), amount: 32000, currency: 'EUR' });
+at(-31);
+repo.setPocStatus(rfp4.id, { status: 'submitted' });
+at(-45);
+const rfp5 = repo.createPoc({ kind: 'rfp', name: 'Licitación 5', company: 'Empresa 22', country: 'PT' });
+at(-40);
+repo.setPocStatus(rfp5.id, { status: 'declined', reasons: ['requirements', 'time'] });
 
 console.log(`dev.db sembrada en ${dbPath}`);

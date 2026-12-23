@@ -8,6 +8,11 @@ export type PocKind = 'poc' | 'rfp';
 /** Etapa de una RFP (sale de status, submitted_at y close_reason; ver shared/pocs.js). */
 export type RfpStage = 'preparing' | 'submitted' | 'won' | 'lost' | 'declined';
 
+/** Cómo termina una PoC o RFP (una descartada se guarda como perdida; ver outcomeOf en shared/pocs.js). */
+export type Outcome = 'won' | 'lost' | 'declined';
+/** Qué hacer con las tareas abiertas al cerrarla. */
+export type OpenTasksChoice = 'keep' | 'complete' | 'delete' | 'account';
+
 export interface Item {
 	id: number;
 	category: Category;
@@ -78,7 +83,7 @@ export interface Activity {
 	kind: ActivityKind;
 	channel: Channel | null;
 	body: string | null;
-	meta: { from?: string; to?: string; until?: string | null; next_date?: string | null; reason?: string } | null;
+	meta: { from?: string; to?: string; until?: string | null; next_date?: string | null; reasons?: string[]; competitor?: string } | null;
 	occurred_at: string;
 	/** Notas sueltas de una empresa (sin tarea ni PoC): a qué cuenta van. */
 	company?: string | null;
@@ -142,9 +147,13 @@ export interface Poc {
 	portal_url: string | null;
 	tender_ref: string | null;
 	close_reason: 'declined' | null;
-	/** Por qué se perdió (una de LOST_REASONS en shared/pocs.js) y el detalle; solo si está perdida. */
-	lost_reason: string | null;
-	lost_reason_note: string | null;
+	/** Por qué terminó así (OUTCOME_REASONS en shared/pocs.js; la primera es la principal) y el detalle; solo si está concluida. */
+	outcome_reasons: string[];
+	outcome_note: string | null;
+	/** Contra quién se compite; si son varios, separados por comas. */
+	competitor: string | null;
+	/** Cierre previsto puesto a mano (manda el del deal enlazado, si lo tiene; ver pocCloseDate). */
+	expected_close_date: string | null;
 	admin_count: number;
 	/** Desde cuándo espera respuesta lo más antiguo del partner y del cliente (PoC y su cuenta). */
 	partner_waiting_since: string | null;
@@ -340,6 +349,8 @@ export interface WeekSummary {
 }
 
 export interface WeekLogEntry {
+	/** En los cierres: razones y competidor. */
+	meta: Activity['meta'];
 	week: string;
 	id: number;
 	kind: ActivityKind;
@@ -601,12 +612,24 @@ export interface PocSummary {
 	won_amounts: MoneySum[];
 }
 
-/** Perdidas por motivo ('none' = sin motivo), con lo que se perdió y cuáles son. */
-export interface LostReasonStat {
+/** En cuántas aparece una razón ('none' = sin razones), en cuántas es la principal, su importe (solo de estas) y cuáles son. */
+export interface ReasonStat {
 	reason: string;
 	n: number;
+	main: number;
 	amounts: MoneySum[];
 	pocs: { id: number; name: string }[];
+}
+
+/** Resultados contra un competidor en el periodo. `pocs` y `rfps`: cuántas concluidas hay de cada. */
+export interface CompetitorStat {
+	name: string;
+	won: number;
+	lost: number;
+	win_rate: number | null;
+	lost_amounts: MoneySum[];
+	pocs: number;
+	rfps: number;
 }
 
 export interface Stats {
@@ -629,7 +652,8 @@ export interface Stats {
 	channels: { channel: Channel | 'none'; n: number }[];
 	accounts: { name: string; touches: number; done: number; replies: number; total: number }[];
 	pocs: PocSummary;
-	poc_lost_reasons: LostReasonStat[];
+	poc_reasons: Record<'won' | 'lost', ReasonStat[]>;
+	competitors: CompetitorStat[];
 	presales: {
 		by_owner: { owner: string; active: number; paused: number; finished: number; total: number; amounts: MoneySum[] }[];
 		schedule: { measured: number; on_time: number; late: number; avg_deviation_days: number | null; overdue_active: number };
@@ -651,7 +675,7 @@ export interface Stats {
 		active_amounts: MoneySum[];
 		submitted_amounts: MoneySum[];
 		won_amounts: MoneySum[];
-		lost_reasons: LostReasonStat[];
+		reasons: Record<Outcome, ReasonStat[]>;
 	};
 	/** Resultados por partner (PoCs y RFPs). */
 	partners: PartnerStats[];
@@ -723,6 +747,18 @@ export interface RfpDeadline {
 	days: number;
 }
 
+/** PoC finalizada hace días o RFP con la adjudicación pasada, sin decisión. */
+export interface PendingDecision {
+	id: number;
+	kind: PocKind;
+	name: string;
+	color: string | null;
+	company: string | null;
+	/** Cuándo terminó la prueba o cuándo se esperaba la adjudicación. */
+	since: string;
+	days: number;
+}
+
 /** Un archivo adjunto a una PoC o RFP. */
 export interface PocDocument {
 	name: string;
@@ -739,6 +775,7 @@ export interface Suggestions {
 	contacts: { value: string; company: string | null }[];
 	owners: string[];
 	partners: string[];
+	competitors: string[];
 	/** Formas de nombrar a cada partner (en minúsculas y sin acentos), para detectarlo al escribir. */
 	partner_terms: { term: string; name: string }[];
 }

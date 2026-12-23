@@ -7,6 +7,7 @@ import { useActions, useItems, useSearchItems, useToday } from '../api/hooks';
 import type { Item } from '../api/types';
 import { Chip, EmptyState } from '../components/bits';
 import { Composer } from '../components/Composer';
+import { PendingDecisionsGroup } from '../components/PendingDecisions';
 import { PocPlanAlertsGroup } from '../components/PocPlanAlerts';
 import { RfpDeadlinesGroup } from '../components/RfpDeadlines';
 import { SearchField } from '../components/SearchField';
@@ -103,6 +104,7 @@ export function TodayView() {
 										</EmptyState>
 									)}
 									<RfpDeadlinesGroup today={today} />
+									<PendingDecisionsGroup today={today} />
 									<PocPlanAlertsGroup today={today} />
 									<StalePocsGroup today={today} />
 									<StaleDealsGroup today={today} />

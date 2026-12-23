@@ -17,7 +17,7 @@ import {
 } from '../shared/dates.js';
 import { cleanHubspotStages, companyUrl, parseHubspotCompanyRef, parseHubspotRef } from '../shared/hubspot.js';
 import { isCountry } from '../shared/countries.js';
-import { isOpenPoc, LOST_REASON_KEYS, regionOf, rfpStage, RFP_STAGES, sumByCurrency } from '../shared/pocs.js';
+import { competitorsOf, isOpenPoc, OUTCOME_REASONS, outcomeOf, regionOf, rfpStage, RFP_STAGES, sumByCurrency } from '../shared/pocs.js';
 import { searchTerms, snippetAround } from '../shared/search.js';
 import { APPEARANCES, THEME_IDS } from '../shared/themes.js';
 import { createAgenda } from './agenda.js';
@@ -210,6 +210,7 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 	const statsMod = createStats({
 		db,
 		today,
+		fold,
 		accountNames,
 		avgResponseDays,
 		listPocs,
@@ -749,7 +750,7 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 	const WAITING_ON_POC = `i.state = 'waiting' AND i.deleted_at IS NULL
 		AND (i.poc_id = p.id OR (i.poc_id IS NULL AND p.company IS NOT NULL AND trim(fold(i.company)) = trim(fold(p.company))))`;
 
-	const pocOut = (row) => row && { ...row, has_plan: !!row.has_plan };
+	const pocOut = (row) => row && { ...row, has_plan: !!row.has_plan, outcome_reasons: row.outcome_reasons ? JSON.parse(row.outcome_reasons) : [] };
 
 	const POC_SELECT = `
 		SELECT p.*,
@@ -838,11 +839,12 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 			out.name = n.slice(0, 200);
 		}
 		for (const k of ['company', 'notes']) if (k in data) out[k] = emptyToNull(data[k]);
-		// Lo propio de una RFP: fechas clave, portal de licitación y nº de expediente.
+		// Fechas clave (casi todas, de una RFP), portal de licitación y nº de expediente.
 		for (const [k, label] of [
 			['submission_deadline', 'Fecha límite de entrega no válida'],
 			['questions_deadline', 'Fecha límite de preguntas no válida'],
 			['award_date', 'Fecha de adjudicación no válida'],
+			['expected_close_date', 'Fecha de cierre prevista no válida'],
 		]) {
 			if (!(k in data)) continue;
 			const v = emptyToNull(data[k]);
@@ -863,6 +865,7 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 			out.portal_url = v;
 		}
 		if ('partner' in data) out.partner = emptyToNull(data.partner)?.slice(0, 120) ?? null;
+		if ('competitor' in data) out.competitor = cleanCompetitor(data.competitor);
 		if ('owner' in data) out.owner = emptyToNull(data.owner)?.slice(0, 120) ?? null;
 		if ('amount' in data) {
 			const n = parseAmount(data.amount);
@@ -957,6 +960,7 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 		if (finished) d.finished_at = finished;
 		db.transaction(() => {
 			updateRow('pocs', id, { ...d, updated_at: ts() });
+			if ('competitor' in d && outcomeOf(poc)) syncOutcomeActivity(rawPoc(id), outcomeOf(poc), false);
 			// El historial (y la vista de semanas) cuenta la finalización el día que se corrigió.
 			if (finished) {
 				run(
@@ -1037,104 +1041,168 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 		if (!run('DELETE FROM poc_admins WHERE id = @id', { id }).changes) throw notFound('El admin');
 	}
 
-	/** Motivo de pérdida (uno de LOST_REASONS o nada) y su detalle libre, ya validados. */
-	function normalizeLostReason({ lost_reason = null, lost_reason_note = null } = {}) {
-		const reason = emptyToNull(lost_reason);
-		if (reason && !LOST_REASON_KEYS.includes(reason)) throw bad('Motivo de pérdida no válido');
-		return { lost_reason: reason, lost_reason_note: emptyToNull(lost_reason_note)?.slice(0, 2000) ?? null };
+	/** Competidores separados por comas, sin repetir ni espacios de más. */
+	const cleanCompetitor = (v) => competitorsOf({ competitor: emptyToNull(v)?.slice(0, 200) }).join(', ') || null;
+
+	/**
+	 * Por qué terminó así, ya validado: las razones del desenlace (`reasons`, la principal primero), un detalle libre
+	 * (`note`) y el competidor. Lo que no llega en `data` no se devuelve.
+	 */
+	function normalizeOutcome(outcome, data = {}) {
+		const out = {};
+		if (data.reasons != null) {
+			if (!Array.isArray(data.reasons)) throw bad('Las razones no son válidas');
+			const valid = new Set((OUTCOME_REASONS[outcome] ?? []).map((r) => r.key));
+			const reasons = [...new Set(data.reasons)];
+			if (reasons.some((r) => !valid.has(r))) throw bad('Razón no válida');
+			out.outcome_reasons = reasons.length ? JSON.stringify(reasons) : null;
+		}
+		if ('note' in data) out.outcome_note = emptyToNull(data.note)?.slice(0, 2000) ?? null;
+		if ('competitor' in data) out.competitor = cleanCompetitor(data.competitor);
+		return out;
 	}
 
-	function setPocStatus(id, { status, paused_until = null, body = null, date = null, lost_reason = null, lost_reason_note = null } = {}) {
+	/** Lo que guarda el historial de un cierre: sus razones y el competidor. */
+	const outcomeMeta = (poc) => {
+		const reasons = poc.outcome_reasons ? JSON.parse(poc.outcome_reasons) : [];
+		const meta = { ...(reasons.length ? { reasons } : {}), ...(poc.competitor ? { competitor: poc.competitor } : {}) };
+		return Object.keys(meta).length ? meta : null;
+	};
+
+	const OPEN_TASKS = ['keep', 'complete', 'delete', 'account'];
+
+	/**
+	 * Qué se hace con las tareas abiertas de una PoC o RFP que se cierra (si no, siguen abiertas pero ya no salen en
+	 * Inicio ni en Agenda): dejarlas, completarlas, mandarlas a la papelera o pasarlas a la cuenta. En la cuenta, lo
+	 * que se estaba persiguiendo sigue como follow-up y lo demás, como tarea.
+	 */
+	function settleOpenTasks(poc, what) {
+		if (what === 'keep') return;
+		if (what === 'account' && !emptyToNull(poc.company)) throw bad('Para pasar las tareas a la cuenta, pon antes la empresa');
+		const open = all(
+			`SELECT i.* FROM items i WHERE i.poc_id = @id AND i.deleted_at IS NULL AND i.state <> 'done' ORDER BY i.sort_order, i.id`,
+			{ id: poc.id },
+		);
+		for (const it of open) {
+			if (what === 'complete') completeItem(it.id);
+			else if (it.parent_id) continue; // Las subtareas van con su tarea.
+			else if (what === 'delete') deleteItem(it.id);
+			else updateItem(it.id, { category: it.state === 'waiting' || it.touch_count > 0 ? 'followup' : 'task', company: it.company ?? poc.company });
+		}
+	}
+
+	/** Follow-up para retomar una perdida más adelante, en su cuenta (la PoC ya está cerrada). */
+	function createRecontact(poc, date, reasons) {
+		const labels = reasons.map((k) => OUTCOME_REASONS.lost.find((r) => r.key === k)?.label).filter(Boolean);
+		const main = get(`SELECT name FROM poc_admins WHERE poc_id = @id AND kind = 'main' ORDER BY sort_order, id LIMIT 1`, { id: poc.id });
+		return createItem({
+			category: 'followup',
+			title: `Retomar ${poc.name}`,
+			company: poc.company,
+			contact: main?.name ?? null,
+			due_date: date,
+			notes: `${poc.kind === 'rfp' ? 'RFP' : 'PoC'} perdida el ${today()}${labels.length ? `: ${labels.join(', ')}` : ''}.`,
+		});
+	}
+
+	/**
+	 * Cambia el estado de una PoC o la etapa de una RFP. Al ganarla, perderla o descartarla admite además `reasons`,
+	 * `note`, `competitor`, qué hacer con sus tareas abiertas (`open_tasks`) y, si se pierde, la fecha del follow-up
+	 * para retomarla (`recontact_date`).
+	 */
+	function setPocStatus(id, data = {}) {
+		const { status, paused_until = null, body = null, date = null, open_tasks = null, recontact_date = null } = data;
 		const poc = requirePoc(id);
-		const lost = normalizeLostReason({ lost_reason, lost_reason_note });
-		if (poc.kind === 'rfp') return setRfpStage(poc, { stage: status, body, date, lost });
-		if (!POC_STATUSES.includes(status)) throw bad('Estado no válido');
-		const until = emptyToNull(paused_until);
-		if (until && !isValidDate(until)) throw bad('Fecha no válida');
+		if (!(poc.kind === 'rfp' ? RFP_STAGES : POC_STATUSES).includes(status)) throw bad(poc.kind === 'rfp' ? 'Estado no válido para una RFP' : 'Estado no válido');
+		const outcome = ['won', 'lost', 'declined'].includes(status) ? status : null;
+		const again = outcome && outcomeOf(poc) === outcome;
+		// Al cambiar de desenlace (o reabrirla) las razones de antes ya no valen; el competidor se conserva.
+		const why = { ...(again ? {} : { outcome_reasons: null, outcome_note: null }), ...(outcome ? normalizeOutcome(outcome, data) : {}) };
+		const tasks = emptyToNull(open_tasks);
+		if (tasks && !OPEN_TASKS.includes(tasks)) throw bad('No sé qué hacer con las tareas abiertas');
+		const recontactOn = emptyToNull(recontact_date);
+		if (recontactOn && !isValidDate(recontactOn)) throw bad('Fecha para retomarla no válida');
+		if (recontactOn && status !== 'lost') throw bad('Solo se programa retomar una PoC o RFP perdida');
+		const change = poc.kind === 'rfp' ? rfpStageFields(poc, { stage: status, date }) : pocStatusFields(poc, { status, paused_until });
 		const t = ts();
-		const kind = { active: 'resumed', paused: 'paused', finished: 'finished', won: 'won', lost: 'lost' }[status];
-		const closing = status === 'won' || status === 'lost';
 		db.transaction(() => {
-			updateRow('pocs', id, {
-				status,
-				paused_until: status === 'paused' ? until : null,
-				closed_at: closing ? t : null,
-				// Cuándo terminó la prueba: se conserva al ganarla o perderla y se borra si se reactiva o se pausa.
-				finished_at: status === 'finished' ? (poc.status === 'finished' ? poc.finished_at : t) : closing ? poc.finished_at : null,
-				// El motivo de pérdida solo tiene sentido mientras está perdida: si se reabre o se gana, se borra.
-				...(status === 'lost' ? lost : { lost_reason: null, lost_reason_note: null }),
-				updated_at: t,
-			});
-			if (status !== poc.status || status === 'paused') {
-				logActivity({
-					poc_id: id,
-					kind,
-					body: status === 'lost' ? (lost.lost_reason_note ?? body) : body,
-					meta: status === 'paused' ? { until } : status === 'lost' && lost.lost_reason ? { reason: lost.lost_reason } : null,
-					at: t,
-				});
-			} else if (status === 'lost') {
-				syncLostActivity(id, lost);
+			updateRow('pocs', id, { ...change.fields, ...why, updated_at: t });
+			const now = rawPoc(id);
+			if (change.log) {
+				logActivity({ poc_id: id, kind: change.log, body: why.outcome_note ?? body, meta: change.meta ?? (outcome ? outcomeMeta(now) : null), at: t });
+			} else if (outcome) {
+				syncOutcomeActivity(now, outcome, 'outcome_note' in why);
 			}
+			if (outcome && tasks) settleOpenTasks(now, tasks);
+			if (recontactOn) createRecontact(now, recontactOn, why.outcome_reasons ? JSON.parse(why.outcome_reasons) : []);
 		})();
 		return getPoc(id).poc;
+	}
+
+	function pocStatusFields(poc, { status, paused_until }) {
+		const until = emptyToNull(paused_until);
+		if (until && !isValidDate(until)) throw bad('Fecha no válida');
+		if (status === 'paused' && until && until <= today()) throw bad('La fecha para retomarla tiene que ser posterior a hoy');
+		const t = ts();
+		const closing = status === 'won' || status === 'lost';
+		return {
+			fields: {
+				status,
+				paused_until: status === 'paused' ? until : null,
+				closed_at: closing ? (poc.status === status ? poc.closed_at : t) : null,
+				// Cuándo terminó la prueba: se conserva al ganarla o perderla y se borra si se reactiva o se pausa.
+				finished_at: status === 'finished' ? (poc.status === 'finished' ? poc.finished_at : t) : closing ? poc.finished_at : null,
+			},
+			log:
+				status !== poc.status || status === 'paused'
+					? { active: 'resumed', paused: 'paused', finished: 'finished', won: 'won', lost: 'lost' }[status]
+					: null,
+			meta: status === 'paused' ? { until } : null,
+		};
 	}
 
 	/**
 	 * Etapas de una RFP: en preparación, presentada (con la fecha en que se presentó; hoy si no se dice),
 	 * adjudicada, perdida o descartada. Volver a «presentada» desde una concluida conserva su fecha.
 	 */
-	function setRfpStage(poc, { stage, body = null, date = null, lost = { lost_reason: null, lost_reason_note: null } }) {
-		if (!RFP_STAGES.includes(stage)) throw bad('Estado no válido para una RFP');
+	function rfpStageFields(poc, { stage, date }) {
 		const when = emptyToNull(date);
 		if (when && !isValidDate(when)) throw bad('Fecha no válida');
-		const t = ts();
+		const same = stage === rfpStage(poc);
 		const closed = stage === 'won' || stage === 'lost' || stage === 'declined';
 		const fields = {
 			status: stage === 'won' ? 'won' : stage === 'lost' || stage === 'declined' ? 'lost' : 'active',
 			paused_until: null,
 			close_reason: stage === 'declined' ? 'declined' : null,
-			...(stage === 'lost' ? lost : { lost_reason: null, lost_reason_note: null }),
-			closed_at: closed ? t : null,
-			updated_at: t,
+			closed_at: closed ? (same ? poc.closed_at : ts()) : null,
 		};
 		if (stage === 'preparing') fields.submitted_at = null;
 		if (stage === 'submitted') fields.submitted_at = when ?? poc.submitted_at ?? today();
-		const kind = { preparing: 'resumed', submitted: 'submitted', won: 'won', lost: 'lost', declined: 'declined' }[stage];
-		db.transaction(() => {
-			updateRow('pocs', poc.id, fields);
-			if (stage !== rfpStage(poc)) {
-				logActivity({
-					poc_id: poc.id,
-					kind,
-					body: stage === 'lost' ? (lost.lost_reason_note ?? body) : body,
-					meta: stage === 'lost' && lost.lost_reason ? { reason: lost.lost_reason } : null,
-					at: t,
-				});
-			} else if (stage === 'lost') {
-				syncLostActivity(poc.id, lost);
-			}
-		})();
-		return getPoc(poc.id).poc;
+		return {
+			fields,
+			log: same ? null : { preparing: 'resumed', submitted: 'submitted', won: 'won', lost: 'lost', declined: 'declined' }[stage],
+		};
 	}
 
-	/** El último «perdida» del historial lleva el motivo y el detalle vigentes. */
-	function syncLostActivity(pocId, { lost_reason, lost_reason_note }) {
+	/** El último «ganada», «perdida» o «descartada» del historial lleva las razones, el competidor y el detalle vigentes. */
+	function syncOutcomeActivity(poc, kind, withNote) {
+		const meta = outcomeMeta(poc);
 		run(
-			`UPDATE activity SET meta = @meta, body = @body WHERE id = (
-			   SELECT id FROM activity WHERE poc_id = @id AND kind = 'lost' ORDER BY occurred_at DESC, id DESC LIMIT 1)`,
-			{ id: pocId, meta: lost_reason ? JSON.stringify({ reason: lost_reason }) : null, body: lost_reason_note },
+			`UPDATE activity SET meta = @meta${withNote ? ', body = @body' : ''} WHERE id = (
+			   SELECT id FROM activity WHERE poc_id = @id AND kind = @kind ORDER BY occurred_at DESC, id DESC LIMIT 1)`,
+			{ id: poc.id, kind, meta: meta ? JSON.stringify(meta) : null, ...(withNote ? { body: poc.outcome_note } : {}) },
 		);
 	}
 
-	/** Cambia el motivo de pérdida de una PoC o RFP ya perdida (sin tocar su estado ni su fecha de cierre). */
-	function setLostReason(id, data) {
+	/** Cambia las razones, el detalle o el competidor de una PoC o RFP ya concluida (sin tocar su estado ni su fecha de cierre). */
+	function setOutcome(id, data) {
 		const poc = requirePoc(id);
-		if (poc.status !== 'lost' || poc.close_reason === 'declined') throw bad('Solo se puede poner el motivo a una PoC o RFP perdida');
-		const lost = normalizeLostReason(data ?? {});
+		const outcome = outcomeOf(poc);
+		if (!outcome) throw bad('Solo se pueden poner razones a una PoC o RFP ganada, perdida o descartada');
+		const why = normalizeOutcome(outcome, data ?? {});
 		db.transaction(() => {
-			updateRow('pocs', id, { ...lost, updated_at: ts() });
-			syncLostActivity(id, lost);
+			updateRow('pocs', id, { ...why, updated_at: ts() });
+			syncOutcomeActivity(rawPoc(id), outcome, 'outcome_note' in why);
 		})();
 		return getPoc(id).poc;
 	}
@@ -1187,7 +1255,7 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 				`SELECT * FROM v_week_log WHERE week = @week AND kind IN (${kinds.map((k) => `'${k}'`).join(', ')})
 				 ORDER BY occurred_at`,
 				{ week },
-			);
+			).map(activityOut);
 		return {
 			week,
 			start,
@@ -1218,7 +1286,7 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 			),
 		);
 		const pocs = listPocs().filter((p) => {
-			const hay = fold(`${p.name} ${p.company ?? ''} ${p.partner ?? ''} ${p.owner ?? ''} ${p.notes ?? ''} ${p.tender_ref ?? ''} ${admins.get(p.id) ?? ''}`);
+			const hay = fold(`${p.name} ${p.company ?? ''} ${p.partner ?? ''} ${p.owner ?? ''} ${p.competitor ?? ''} ${p.notes ?? ''} ${p.tender_ref ?? ''} ${admins.get(p.id) ?? ''}`);
 			return hasAll(hay);
 		});
 		const accounts = [...accountNames().values()].filter((n) => hasAll(fold(n))).slice(0, 8);
@@ -1381,7 +1449,11 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 		// Los guardados en Partners también, aunque ninguna PoC los tenga todavía.
 		const seen = new Set(partners.map((v) => partnersMod.keyOf(v)));
 		for (const r of all('SELECT key, name FROM partners ORDER BY name')) if (!seen.has(r.key)) partners.push(r.name);
-		return { companies, contacts, owners, partners, partner_terms: partnersMod.terms() };
+		const rivals = new Map(); // sin acentos ni mayúsculas → cómo se escribió la primera vez
+		for (const p of all('SELECT competitor FROM pocs WHERE competitor IS NOT NULL ORDER BY id'))
+			for (const c of competitorsOf(p)) if (!rivals.has(fold(c))) rivals.set(fold(c), c);
+		const competitors = [...rivals.values()].sort((a, b) => a.localeCompare(b, 'es'));
+		return { companies, contacts, owners, partners, competitors, partner_terms: partnersMod.terms() };
 	}
 
 	// ── Cuentas ────────────────────────────────────────────────────────────────
@@ -2053,7 +2125,7 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 		if (!kinds.length) return [];
 		const sameAccount = (expr) => `(p.company IS NOT NULL AND trim(fold(${expr})) = trim(fold(p.company)))`;
 		const rows = all(
-			`SELECT p.id, p.kind, p.name, p.color, p.company, p.country, p.created_at, p.start_date, p.stale_snoozed_until,
+			`SELECT p.id, p.kind, p.name, p.color, p.company, p.country, p.status, p.submitted_at, p.award_date, p.created_at, p.start_date, p.stale_snoozed_until,
 			   (SELECT max(a.occurred_at) FROM activity a LEFT JOIN items i ON i.id = a.item_id
 			    WHERE a.kind IN ('created', 'touch', 'reply', 'note', 'done', 'resumed', 'blocked', 'unblocked')
 			      AND (i.id IS NULL OR i.deleted_at IS NULL)
@@ -2067,6 +2139,8 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 		const me = myLocation(s);
 		return rows
 			.filter((r) => !(r.start_date && r.start_date > t) && !(r.stale_snoozed_until && r.stale_snoozed_until > t))
+			// La que tiene la adjudicación pasada ya sale en «Decisiones pendientes».
+			.filter((r) => !awardOverdue(r, t))
 			.filter((r) => !scheduled.pocs.has(r.id) && !(r.company && scheduled.accounts.has(fold(r.company).trim())))
 			.map((r) => {
 				const since = [r.last_change_at, r.created_at, r.start_date].filter(Boolean).map((x) => x.slice(0, 10)).sort().at(-1);
@@ -2113,6 +2187,38 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 			}
 		}
 		return out.sort((a, b) => a.date.localeCompare(b.date) || (a.what === 'questions' ? -1 : 1) || a.name.localeCompare(b.name));
+	}
+
+	// ── Decisiones pendientes ──────────────────────────────────────────────────
+
+	const awardOverdue = (r, t) => r.kind === 'rfp' && r.status === 'active' && !!r.submitted_at && !!r.award_date && r.award_date < t;
+
+	/**
+	 * Lo que ya debería estar decidido: PoCs finalizadas hace los días laborables de Ajustes (poc_stale_days; con 0 no
+	 * avisa) o más, y RFPs presentadas cuya adjudicación prevista ya ha pasado. Como en las que no se mueven, no sale lo
+	 * silenciado ni lo que ya tiene (ella o su cuenta) una tarea o follow-up abierto con fecha.
+	 */
+	function pendingDecisions() {
+		const t = today();
+		const s = getSettings();
+		const scheduled = scheduledWork();
+		const locate = accountLocator();
+		return all(
+			`SELECT id, kind, name, color, company, country, status, finished_at, submitted_at, award_date, stale_snoozed_until FROM pocs
+			 WHERE (kind = 'poc' AND status = 'finished') OR (kind = 'rfp' AND status = 'active')`,
+		)
+			.filter((r) => r.kind === 'poc' || awardOverdue(r, t))
+			.filter((r) => !(r.stale_snoozed_until && r.stale_snoozed_until > t))
+			.filter((r) => !scheduled.pocs.has(r.id) && !(r.company && scheduled.accounts.has(fold(r.company).trim())))
+			.map((r) => {
+				const since = r.kind === 'poc' ? r.finished_at?.slice(0, 10) : r.award_date;
+				if (!since) return null;
+				const { location } = locate(r.company ? fold(r.company).trim() : null, r.country);
+				if (r.kind === 'poc' && (!(s.poc_stale_days > 0) || workdaysSince(since, t, location, s).days < s.poc_stale_days)) return null;
+				return { id: r.id, kind: r.kind, name: r.name, color: r.color, company: r.company, since, days: daysBetween(since, t) };
+			})
+			.filter(Boolean)
+			.sort((a, b) => b.days - a.days || a.name.localeCompare(b.name));
 	}
 
 	/** Silencia el aviso de una PoC sin movimiento hasta `until` (o lo reactiva, con null). */
@@ -2170,7 +2276,7 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 		createPoc,
 		updatePoc,
 		setPocStatus,
-		setLostReason,
+		setOutcome,
 		deletePoc,
 		addPocAdmin,
 		updatePocAdmin,
@@ -2199,7 +2305,7 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 		snoozeStaleDeal,
 		stats: (weeks, region) => ({
 			...statsMod.stats(weeks, region),
-			partners: partnersMod.stats(region === 'iberia' || region === 'latam' ? region : null),
+			partners: partnersMod.stats(region === 'iberia' || region === 'latam' ? region : null, statsMod.periodStart(weeks)),
 		}),
 		applyHubspotDeal,
 		listWeeks,
@@ -2211,6 +2317,7 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 		stalePocs,
 		snoozeStalePoc,
 		rfpDeadlines,
+		pendingDecisions,
 		dueReminders,
 		markNotified,
 		addBlocker: blockers.add,

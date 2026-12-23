@@ -5,6 +5,7 @@
 // las puestas a mano. Los nombres de los partners viven solo en la base local, nunca en el código.
 
 import { isOpenPoc, regionOf, sumByCurrency } from '../shared/pocs.js';
+import { inPeriod } from './stats.js';
 
 const MAX_ALIASES = 20;
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -334,16 +335,16 @@ export function createPartners({
 	}
 
 	/**
-	 * Resultados por partner (PoCs y RFPs; opcional, de una región): en curso, ganadas, perdidas, tasa de éxito
+	 * Resultados por partner (PoCs y RFPs; opcional, de una región y con lo concluido desde `from`): en curso, ganadas, perdidas, tasa de éxito
 	 * (ganadas / resueltas; las RFPs descartadas no cuentan) e importes ganados y en curso por moneda.
 	 */
-	function stats(region = null) {
+	function stats(region = null, from = '') {
 		const keyFor = matcher();
 		const saved = new Map(savedRows().map((r) => [r.key, r.name]));
 		const by = new Map();
 		for (const p of listPocs()) {
 			const k = keyFor(p.partner);
-			if (!k || (region && regionOf(p.country) !== region)) continue;
+			if (!k || (region && regionOf(p.country) !== region) || !inPeriod(p, from)) continue;
 			if (!by.has(k)) by.set(k, { key: k, name: saved.get(k) ?? p.partner.trim(), pocs: [] });
 			by.get(k).pocs.push(p);
 		}

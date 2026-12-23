@@ -262,3 +262,15 @@ test('API HTTP: /backups, restauración y /export/json y /export/markdown', asyn
 	assert.equal(tasksAfter.data.items.length, 0, 'la tarea posterior desaparece tras restaurar');
 	assert.equal((await req('/pocs')).data[0].id, poc.id);
 });
+
+test('API HTTP: cerrar con varias razones, cambiarlas y decisiones pendientes', async () => {
+	const poc = (await req('/pocs', { method: 'POST', body: { name: 'Empresa 30', company: 'Empresa 30' } })).data;
+	assert.equal((await req('/pocs/decisions')).status, 200);
+	const lost = await req(`/pocs/${poc.id}/status`, { method: 'POST', body: { status: 'lost', reasons: ['budget', 'features'], competitor: 'Rival 1' } });
+	assert.equal(lost.status, 200);
+	const changed = await req(`/pocs/${poc.id}/outcome`, { method: 'POST', body: { reasons: ['features'], competitor: 'Rival 2' } });
+	assert.equal(changed.status, 200);
+	const after = (await req('/pocs')).data.find((p) => p.id === poc.id);
+	assert.deepEqual(after.outcome_reasons, ['features']);
+	assert.equal(after.competitor, 'Rival 2');
+});

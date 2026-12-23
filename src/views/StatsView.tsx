@@ -2,12 +2,21 @@ import { BarChart3, Download, Table2 } from 'lucide-react';
 import { useState } from 'react';
 import { formatDayMonth, weekLabel } from '../../shared/dates.js';
 import { useStats } from '../api/hooks';
-import type { BlockerOwner, Channel, LostReasonStat, RegionKey, Stats } from '../api/types';
+import type { BlockerOwner, Channel, Outcome, PocKind, ReasonStat, RegionKey, Stats } from '../api/types';
 import { ChannelIcon, EmptyState } from '../components/bits';
 import { ChartCard, HBars, Legend, StackedColumns, StatTile, type StackSeries } from '../components/charts';
 import { Button } from '../components/ui';
 import { capFirst, CHANNEL_LABEL, cx, flagEmoji, plural } from '../lib/format';
-import { BLOCKER_OWNER_LABEL, countryName, formatSums, lostReasonLabel, REGION_LABEL, usePersistentState } from '../lib/pocs';
+import {
+	BLOCKER_OWNER_LABEL,
+	countryName,
+	EMPTY_FILTERS,
+	formatSums,
+	reasonLabel as sharedReasonLabel,
+	REGION_LABEL,
+	usePersistentState,
+	type PocFilterState,
+} from '../lib/pocs';
 import { useUI } from '../lib/store';
 import { useListIds, ViewBody, ViewHeader } from './common';
 
@@ -16,6 +25,7 @@ const PERIODS = [
 	{ weeks: 12, label: '12 semanas' },
 	{ weeks: 26, label: '6 meses' },
 	{ weeks: 52, label: '1 año' },
+	{ weeks: 104, label: '2 años' },
 ];
 
 type Measure = 'touches' | 'done' | 'replies';
@@ -45,15 +55,21 @@ const csvCell = (v: unknown) => {
 };
 
 function exportStatsCsv(s: Stats) {
+	const reasonRows = (what: string, outcome: Outcome, list: ReasonStat[]) =>
+		list.map((r) => [`Razones de ${what} (nº, principal, importe de la principal)`, reasonLabel(outcome, r.reason), r.n, r.main, formatSums(r.amounts) ?? '', '']);
 	const rows: unknown[][] = [
 		['Sección', 'Concepto', 'Columna 1', 'Columna 2', 'Columna 3', 'Columna 4'],
 		...s.weekly.map((w) => ['Actividad semanal', w.week, w.touches, w.done, w.replies, '']),
 		...s.regions.map((r) => ['PoCs por región', REGION_LABEL[r.region], r.active, r.paused, r.won, r.lost]),
 		...s.presales.by_owner.map((o) => ['PoCs por owner', o.owner, o.active, o.paused, o.finished, o.total]),
 		...s.presales.blockers.by_owner.map((b) => ['Bloqueos', BLOCKER_OWNER_LABEL[b.owner], b.open, b.resolved, b.total, b.avg_days]),
-		...s.poc_lost_reasons.map((r) => ['Motivos de pérdida PoCs (nº, importe)', reasonLabel(r.reason), r.n, formatSums(r.amounts) ?? '', '', '']),
+		...reasonRows('PoCs perdidas', 'lost', s.poc_reasons.lost),
+		...reasonRows('PoCs ganadas', 'won', s.poc_reasons.won),
 		['RFPs', 'Resumen', s.rfps.preparing, s.rfps.submitted, s.rfps.won, s.rfps.lost],
-		...s.rfps.lost_reasons.map((r) => ['Motivos de pérdida RFPs (nº, importe)', reasonLabel(r.reason), r.n, formatSums(r.amounts) ?? '', '', '']),
+		...reasonRows('RFPs perdidas', 'lost', s.rfps.reasons.lost),
+		...reasonRows('RFPs adjudicadas', 'won', s.rfps.reasons.won),
+		...reasonRows('RFPs descartadas', 'declined', s.rfps.reasons.declined),
+		...s.competitors.map((c) => ['Competencia (perdidas, ganadas, % éxito, importe perdido)', c.name, c.lost, c.won, c.win_rate ?? '', formatSums(c.lost_amounts) ?? '']),
 		...s.partners.map((p) => ['Partners (en curso, ganadas, perdidas, % éxito)', p.name, p.open, p.won, p.lost, p.win_rate ?? '']),
 	];
 	const csv = '\uFEFF' + rows.map((r) => r.map(csvCell).join(',')).join('\n');
@@ -66,38 +82,120 @@ function exportStatsCsv(s: Stats) {
 	URL.revokeObjectURL(url);
 }
 
-const reasonLabel = (key: string) => (key === 'none' ? 'Sin motivo' : (lostReasonLabel(key) ?? key));
+const reasonLabel = (outcome: Outcome, key: string) => (key === 'none' ? 'Sin razones' : sharedReasonLabel(outcome, key));
 
-/** Por qué se pierden: perdidas por motivo; al pasar por encima, lo que se perdió y cuáles. */
-function LostReasonsCard({ title, noun, rows }: { title: string; noun: 'PoCs' | 'RFPs'; rows: LostReasonStat[] }) {
-	const total = rows.reduce((x, r) => x + r.n, 0);
+/** Abre las concluidas con estos filtros (el tablero los recuerda igual que si se pusieran a mano). */
+function showClosed(kind: PocKind, filters: Partial<PocFilterState>) {
+	try {
+		localStorage.setItem(`zd.${kind}s.closed.filters`, JSON.stringify({ ...EMPTY_FILTERS, ...filters }));
+	} catch {
+		// Sin almacenamiento: se abre sin filtrar.
+	}
+	useUI.getState().go({ kind: kind === 'rfp' ? 'rfps-closed' : 'pocs-closed' });
+}
+
+/** Lo que se está mirando en Estadísticas, para que el tablero enseñe las mismas. */
+const scopeOf = (s: Stats): Partial<PocFilterState> => ({ from: s.from, region: s.region === 'all' ? '' : s.region });
+
+const OUTCOME_COLOR: Record<Outcome, string> = { won: 'var(--status-good)', lost: 'var(--status-critical)', declined: 'var(--fg-2)' };
+
+/** Por qué se pierden, se ganan o se descartan: en cuántas aparece cada razón. Un clic abre esas PoCs o RFPs. */
+function ReasonsCard({ title, kind, outcome, total, words, rows, s }: {
+	title: string;
+	kind: PocKind;
+	outcome: Outcome;
+	/** Cuántas hay en el periodo (una puede tener varias razones: las barras suman más). */
+	total: number;
+	words: [one: string, many: string];
+	rows: ReasonStat[];
+	s: Stats;
+}) {
 	const missing = rows.find((r) => r.reason === 'none')?.n ?? 0;
 	return (
 		<ChartCard
 			title={title}
 			subtitle={
 				total
-					? `${plural(total, 'perdida', 'perdidas')}${missing ? ` · ${missing} sin motivo apuntado` : ''}`
-					: `Sin ${noun} perdidas`
+					? `${plural(total, words[0], words[1])} en el periodo${missing ? ` · ${missing} sin razones apuntadas` : ''} · cada una puede tener varias`
+					: `Ninguna ${words[0]} en el periodo`
 			}
 		>
 			{total ? (
 				<HBars
 					labelWidth={210}
+					max={total}
 					rows={rows.map((r) => ({
 						id: r.reason,
-						label: reasonLabel(r.reason),
+						label: reasonLabel(outcome, r.reason),
 						value: r.n,
-						color: r.reason === 'none' ? 'var(--fg-3)' : 'var(--status-critical)',
-						detail: [`${Math.round((r.n / total) * 100)}%`, formatSums(r.amounts), r.pocs.map((p) => p.name).join(', ')].filter(Boolean).join(' · '),
+						valueLabel: `${r.n} de ${total}`,
+						color: r.reason === 'none' ? 'var(--fg-3)' : OUTCOME_COLOR[outcome],
+						detail: [r.reason !== 'none' && `principal en ${r.main}`, formatSums(r.amounts), r.pocs.map((p) => p.name).join(', ')].filter(Boolean).join(' · '),
+						onClick: () => showClosed(kind, { ...scopeOf(s), status: outcome, reason: `${outcome}:${r.reason}` }),
 					}))}
 				/>
 			) : (
-				<p className="py-4 text-[12.5px] text-fg-3">Cuando marques una como perdida y elijas el motivo, aquí verás por qué se pierden.</p>
+				<p className="py-4 text-[12.5px] text-fg-3">Prueba con un periodo más largo.</p>
 			)}
 		</ChartCard>
 	);
 }
+
+/** Contra quién se pierde (y se gana), con PoCs y RFPs juntas. */
+function CompetitorsCard({ s }: { s: Stats }) {
+	const link = 'rounded px-1 text-accent-text hover:underline';
+	return (
+		<ChartCard title="Contra quién se compite" subtitle="PoCs y RFPs concluidas en el periodo con competidor apuntado. El importe es el de las perdidas">
+			{s.competitors.length ? (
+				<table className="w-full text-[12.5px]">
+					<thead>
+						<tr className="text-left text-[11px] text-fg-3">
+							<th className="pb-1.5 font-medium">Competidor</th>
+							<th className="pb-1.5 text-right font-medium">Perdidas</th>
+							<th className="pb-1.5 text-right font-medium">Ganadas</th>
+							<th className="pb-1.5 text-right font-medium">Éxito</th>
+							<th className="pb-1.5 text-right font-medium">Importe perdido</th>
+							<th className="pb-1.5 text-right font-medium">Ver</th>
+						</tr>
+					</thead>
+					<tbody>
+						{s.competitors.map((c) => (
+							<tr key={c.name} className="border-t border-line tabular-nums">
+								<td className="py-1.5 font-medium">{c.name}</td>
+								<td className="py-1.5 text-right">{c.lost}</td>
+								<td className="py-1.5 text-right">{c.won}</td>
+								<td className="py-1.5 text-right">{c.win_rate == null ? '—' : `${c.win_rate}%`}</td>
+								<td className="py-1.5 text-right">{formatSums(c.lost_amounts) ?? '—'}</td>
+								<td className="py-1.5 text-right">
+									{c.pocs > 0 && (
+										<button type="button" className={link} onClick={() => showClosed('poc', { ...scopeOf(s), competitor: c.name })}>
+											{plural(c.pocs, 'PoC', 'PoCs')}
+										</button>
+									)}
+									{c.rfps > 0 && (
+										<button type="button" className={link} onClick={() => showClosed('rfp', { ...scopeOf(s), competitor: c.name })}>
+											{plural(c.rfps, 'RFP', 'RFPs')}
+										</button>
+									)}
+								</td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+			) : (
+				<p className="py-4 text-[12.5px] text-fg-3">Apunta el competidor en la ficha o al cerrar una PoC o RFP, y aquí verás contra quién ganas y pierdes.</p>
+			)}
+		</ChartCard>
+	);
+}
+
+/** Título de sección con lo que abarca: lo que está en curso es de hoy; lo concluido, del periodo. */
+const SectionHeading = ({ children }: { children: string }) => (
+	<h2 className="flex items-baseline gap-2.5 pt-4 font-display text-[16px] font-semibold">
+		{children}
+		<span className="font-sans text-[12px] font-normal text-fg-3">En curso, a día de hoy · lo concluido, en el periodo</span>
+	</h2>
+);
 
 const days = (n: number | null) => (n == null ? '—' : `${n.toLocaleString('es-ES')} ${n === 1 ? 'día' : 'días'}`);
 
@@ -170,7 +268,7 @@ function RegionCard({ r }: { r: Stats['regions'][number] }) {
 				<div className="text-[11.5px] text-fg-3">Duración media</div>
 				<div className="text-[18px] leading-6 font-semibold">{days(r.avg_days)}</div>
 				<div className="text-[11.5px] text-fg-3">
-					{r.ended ? `De ${plural(r.ended, 'PoC terminada', 'PoCs terminadas')}` : 'Ninguna PoC terminada todavía'}
+					{r.ended ? `De ${plural(r.ended, 'PoC terminada', 'PoCs terminadas')}` : 'Ninguna PoC terminada en el periodo'}
 				</div>
 			</div>
 			<div className="mt-2 text-[11.5px] text-fg-3">
@@ -366,7 +464,7 @@ export function StatsView() {
 							</ChartCard>
 						</div>
 
-						<h2 className="pt-4 font-display text-[16px] font-semibold">PoCs</h2>
+						<SectionHeading>PoCs</SectionHeading>
 						{(() => {
 							const cards = s.regions.filter((r) => regionFilter === 'all' || r.region === regionFilter);
 							return (
@@ -416,7 +514,7 @@ export function StatsView() {
 						</div>
 						<ChartCard
 							title="Cierres previstos por mes"
-							subtitle={`Fecha de cierre del deal de las PoCs en curso${s.closes_earlier ? ` · ${plural(s.closes_earlier, 'tiene', 'tienen')} la fecha de cierre ya pasada` : ''}`}
+							subtitle={`Cierre previsto de las PoCs en curso, de su ficha${s.closes_earlier ? ` · ${plural(s.closes_earlier, 'tiene', 'tienen')} la fecha de cierre ya pasada` : ''}`}
 							right={
 								<Legend
 									items={(['iberia', 'latam', 'none'] as const)
@@ -436,9 +534,12 @@ export function StatsView() {
 							/>
 						</ChartCard>
 
-						<LostReasonsCard title="Por qué se pierden las PoCs" noun="PoCs" rows={s.poc_lost_reasons} />
+						<ReasonsCard title="Por qué se pierden las PoCs" kind="poc" outcome="lost" total={s.pocs.lost} words={['perdida', 'perdidas']} rows={s.poc_reasons.lost} s={s} />
+						{s.pocs.won > 0 && (
+							<ReasonsCard title="Por qué se ganan las PoCs" kind="poc" outcome="won" total={s.pocs.won} words={['ganada', 'ganadas']} rows={s.poc_reasons.won} s={s} />
+						)}
 
-						<h2 className="pt-4 font-display text-[16px] font-semibold">Preventa</h2>
+						<SectionHeading>Preventa</SectionHeading>
 						<div className="grid grid-cols-2 gap-4">
 							<ChartCard title="Carga de PoCs por owner" subtitle="PoCs en curso (activas, en pausa y finalizadas)">
 								{s.presales.by_owner.length ? (
@@ -496,7 +597,7 @@ export function StatsView() {
 							</div>
 						</ChartCard>
 
-						<h2 className="pt-4 font-display text-[16px] font-semibold">RFPs</h2>
+						<SectionHeading>RFPs</SectionHeading>
 						<div className="grid grid-cols-5 gap-2.5">
 							<StatTile label="En preparación" value={s.rfps.preparing} />
 							<StatTile label="Presentadas" value={s.rfps.submitted} />
@@ -529,9 +630,18 @@ export function StatsView() {
 							)}
 						</div>
 
-						<LostReasonsCard title="Por qué se pierden las RFPs" noun="RFPs" rows={s.rfps.lost_reasons} />
+						<ReasonsCard title="Por qué se pierden las RFPs" kind="rfp" outcome="lost" total={s.rfps.lost} words={['perdida', 'perdidas']} rows={s.rfps.reasons.lost} s={s} />
+						{s.rfps.won > 0 && (
+							<ReasonsCard title="Por qué se adjudican las RFPs" kind="rfp" outcome="won" total={s.rfps.won} words={['adjudicada', 'adjudicadas']} rows={s.rfps.reasons.won} s={s} />
+						)}
+						{s.rfps.declined > 0 && (
+							<ReasonsCard title="Por qué se descartan RFPs" kind="rfp" outcome="declined" total={s.rfps.declined} words={['descartada', 'descartadas']} rows={s.rfps.reasons.declined} s={s} />
+						)}
 
-						<h2 className="pt-4 font-display text-[16px] font-semibold">Partners</h2>
+						<h2 className="pt-4 font-display text-[16px] font-semibold">Competencia</h2>
+						<CompetitorsCard s={s} />
+
+						<SectionHeading>Partners</SectionHeading>
 						<ChartCard
 							title="Resultados por partner"
 							subtitle="PoCs y RFPs con partner. Éxito = ganadas sobre resueltas; las RFPs descartadas no cuentan"

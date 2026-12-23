@@ -1,39 +1,51 @@
 // Estadísticas de actividad, follow-ups, PoCs, preventa (carga por owner, bloqueos, plazos) y RFPs.
 
 import { addDays, daysBetween, isoWeek, parseDate, toDateStr, weekRange } from '../shared/dates.js';
-import { isOpenPoc, LOST_REASON_KEYS, regionOf, rfpStage, sumByCurrency } from '../shared/pocs.js';
+import { competitorsOf, isOpenPoc, OUTCOME_REASONS, pocCloseDate, regionOf, rfpStage, sumByCurrency } from '../shared/pocs.js';
 
 /**
- * Por qué se pierden: cuántas perdidas hay por motivo (en el orden de más a menos; las que no tienen motivo, al
- * final como 'none'), con el importe que se perdió y cuáles son.
+ * Por qué se ganan, se pierden o se descartan: en cuántas aparece cada razón (de más a menos; las que no tienen
+ * ninguna, al final como 'none') y en cuántas es la principal. Como una puede tener varias, el importe cuenta solo en
+ * la principal, para no sumarlo dos veces.
  */
-function lostReasons(lost) {
+function reasonStats(outcome, list) {
+	const keys = OUTCOME_REASONS[outcome].map((r) => r.key);
 	const map = new Map();
-	for (const p of lost) {
-		const k = LOST_REASON_KEYS.includes(p.lost_reason) ? p.lost_reason : 'none';
-		if (!map.has(k)) map.set(k, []);
-		map.get(k).push(p);
+	for (const p of list) {
+		const reasons = p.outcome_reasons.filter((k) => keys.includes(k));
+		(reasons.length ? reasons : ['none']).forEach((k, i) => {
+			if (!map.has(k)) map.set(k, { all: [], main: [] });
+			map.get(k).all.push(p);
+			if (i === 0) map.get(k).main.push(p);
+		});
 	}
 	return [...map]
-		.map(([reason, list]) => ({
+		.map(([reason, x]) => ({
 			reason,
-			n: list.length,
-			amounts: sumByCurrency(list),
-			pocs: list.map((p) => ({ id: p.id, name: p.name })),
+			n: x.all.length,
+			main: x.main.length,
+			amounts: sumByCurrency(x.main),
+			pocs: x.all.map((p) => ({ id: p.id, name: p.name })),
 		}))
-		.sort((a, b) => (a.reason === 'none') - (b.reason === 'none') || b.n - a.n || LOST_REASON_KEYS.indexOf(a.reason) - LOST_REASON_KEYS.indexOf(b.reason));
+		.sort((a, b) => (a.reason === 'none') - (b.reason === 'none') || b.n - a.n || b.main - a.main || keys.indexOf(a.reason) - keys.indexOf(b.reason));
 }
 
-export function createStats({ db, today, accountNames, avgResponseDays, listPocs, VISIBLE, ACTIVE_POC, OPEN, HAS_OPEN_SUBS }) {
+/** Cuenta en un periodo que empieza el día `from`: sigue en curso o se cerró desde entonces. */
+export const inPeriod = (p, from) => isOpenPoc(p) || (p.closed_at ?? '') >= from;
+
+export function createStats({ db, today, fold, accountNames, avgResponseDays, listPocs, VISIBLE, ACTIVE_POC, OPEN, HAS_OPEN_SUBS }) {
 	const get = (sql, params = {}) => db.prepare(sql).get(params);
 	const all = (sql, params = {}) => db.prepare(sql).all(params);
 
+	const cleanWeeks = (n) => Math.min(104, Math.max(4, Number(n) || 12));
+	/** Primer día del periodo: el lunes de hace `weeks` semanas, contando la actual. */
+	const periodStart = (weeks) => addDays(weekRange(isoWeek(today())).start, -(cleanWeeks(weeks) - 1) * 7);
+
 	function stats(weeksParam = 12, regionParam = null) {
-		const weeks = Math.min(104, Math.max(4, Number(weeksParam) || 12));
+		const weeks = cleanWeeks(weeksParam);
 		const R = regionParam === 'iberia' || regionParam === 'latam' ? regionParam : null;
 		const t = today();
-		const monday = weekRange(isoWeek(t)).start;
-		const from = addDays(monday, -(weeks - 1) * 7);
+		const from = periodStart(weeks);
 		const to = addDays(t, 1);
 		const prevFrom = addDays(from, -weeks * 7);
 		const P = { from, to, prevFrom, region: R, today: t };
@@ -125,7 +137,8 @@ export function createStats({ db, today, accountNames, avgResponseDays, listPocs
 		});
 
 		// ── PoCs ──
-		const allListed = listPocs();
+		// Lo que sigue en curso, tal y como está hoy; de lo concluido, solo lo que se cerró dentro del periodo.
+		const allListed = listPocs().filter((p) => inPeriod(p, from));
 		const allPocs = allListed.filter((p) => p.kind === 'poc');
 		const inRegion = R ? allPocs.filter((p) => regionOf(p.country) === R) : allPocs;
 		const inCourse = (list) => list.filter(isOpenPoc);
@@ -178,11 +191,11 @@ export function createStats({ db, today, accountNames, avgResponseDays, listPocs
 			return toDateStr(d).slice(0, 7);
 		});
 		const closes = monthKeys.map((month) => {
-			const list = inCourse(inRegion).filter((p) => p.hubspot_close_date?.slice(0, 7) === month);
+			const list = inCourse(inRegion).filter((p) => pocCloseDate(p)?.slice(0, 7) === month);
 			const by = (r) => list.filter((p) => regionOf(p.country) === r).length;
 			return { month, iberia: by('iberia'), latam: by('latam'), none: by('none'), amounts: sumByCurrency(list) };
 		});
-		const closesEarlier = inCourse(inRegion).filter((p) => p.hubspot_close_date && p.hubspot_close_date.slice(0, 7) < firstMonth).length;
+		const closesEarlier = inCourse(inRegion).filter((p) => pocCloseDate(p) && pocCloseDate(p).slice(0, 7) < firstMonth).length;
 
 		// ── Preventa: carga por owner, adherencia a fecha fin prevista y bloqueos ──
 		const ownerMap = new Map();
@@ -218,7 +231,8 @@ export function createStats({ db, today, accountNames, avgResponseDays, listPocs
 		const blockerRows = all(
 			`SELECT b.owner_kind, b.created_at, b.resolved_at, p.country
 			 FROM poc_blockers b JOIN pocs p ON p.id = b.poc_id
-			 WHERE p.kind = 'poc'`,
+			 WHERE p.kind = 'poc' AND (b.resolved_at IS NULL OR b.resolved_at >= @from)`,
+			{ from },
 		).filter((b) => !R || regionOf(b.country) === R);
 		const blockerDays = blockerRows.map((b) => Math.max(0, daysBetween(b.created_at.slice(0, 10), (b.resolved_at ?? t).slice(0, 10))));
 		const blockerOwnerMap = new Map();
@@ -266,8 +280,34 @@ export function createStats({ db, today, accountNames, avgResponseDays, listPocs
 				rfpStages.filter((x) => x.stage === 'submitted' || ((x.stage === 'won' || x.stage === 'lost') && !!x.p.submitted_at)).map((x) => x.p),
 			),
 			won_amounts: sumByCurrency(rfpStages.filter((x) => x.stage === 'won').map((x) => x.p)),
-			lost_reasons: lostReasons(rfpStages.filter((x) => x.stage === 'lost').map((x) => x.p)),
+			reasons: Object.fromEntries(['won', 'lost', 'declined'].map((o) => [o, reasonStats(o, rfpStages.filter((x) => x.stage === o).map((x) => x.p))])),
 		};
+
+		// ── Competencia: contra quién se gana y se pierde (PoCs y RFPs concluidas en el periodo) ──
+		const rivals = new Map();
+		for (const p of [...inRegion, ...rfpsInRegion]) {
+			if (isOpenPoc(p)) continue;
+			for (const name of competitorsOf(p)) {
+				const k = fold(name);
+				if (!rivals.has(k)) rivals.set(k, { name, list: [] });
+				rivals.get(k).list.push(p);
+			}
+		}
+		const competitors = [...rivals.values()]
+			.map(({ name, list }) => {
+				const won = list.filter((p) => p.status === 'won');
+				const lost = list.filter((p) => rfpStage(p) === 'lost');
+				return {
+					name,
+					won: won.length,
+					lost: lost.length,
+					win_rate: won.length + lost.length ? Math.round((won.length / (won.length + lost.length)) * 100) : null,
+					lost_amounts: sumByCurrency(lost),
+					pocs: list.filter((p) => p.kind === 'poc').length,
+					rfps: list.filter((p) => p.kind === 'rfp').length,
+				};
+			})
+			.sort((a, b) => b.lost - a.lost || b.won - a.won || a.name.localeCompare(b.name, 'es'));
 
 		return {
 			weeks,
@@ -293,7 +333,8 @@ export function createStats({ db, today, accountNames, avgResponseDays, listPocs
 			accounts,
 			activity_by_region: activityByRegion,
 			pocs: summary(inRegion),
-			poc_lost_reasons: lostReasons(inRegion.filter((p) => p.status === 'lost')),
+			poc_reasons: Object.fromEntries(['won', 'lost'].map((o) => [o, reasonStats(o, inRegion.filter((p) => p.status === o))])),
+			competitors,
 			regions,
 			countries,
 			poc_days: pocDays,
@@ -308,5 +349,5 @@ export function createStats({ db, today, accountNames, avgResponseDays, listPocs
 		};
 	}
 
-	return { stats };
+	return { stats, periodStart };
 }

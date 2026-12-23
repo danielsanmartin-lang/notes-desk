@@ -17,6 +17,8 @@ import {
 	Mail,
 	Plus,
 	Send,
+	Swords,
+	Target,
 	UserRound,
 	X,
 } from 'lucide-react';
@@ -28,7 +30,7 @@ import { useActions } from '../api/hooks';
 import type { ContactKind, Poc, PocAdmin } from '../api/types';
 import { openExternal } from '../lib/bridge';
 import { cx, initials, plural } from '../lib/format';
-import { deadlineInfo, formatAmount, openSince, pocAmount, targetEndInfo } from '../lib/pocs';
+import { deadlineInfo, formatAmount, openSince, pocAmount, pocCloseDate, targetEndInfo } from '../lib/pocs';
 import { Chip } from './bits';
 import { DatePicker } from './DatePicker';
 import { Button, IconButton, inputClass, SectionTitle, useDraft } from './ui';
@@ -152,6 +154,41 @@ function PartnerFact({ poc, className }: { poc: Poc; className?: string }) {
 	);
 }
 
+function CompetitorFact({ poc, className }: { poc: Poc; className?: string }) {
+	const a = useActions();
+	const competitor = useDraft(poc.competitor, (v) => a.updatePoc(poc.id, { competitor: v }));
+	return (
+		<Fact icon={<Swords />} label="Competidor" className={className}>
+			<input {...competitor} list="zd-competitors" placeholder="Sin competidor" title={poc.competitor ?? undefined} onKeyDown={blurOnEnter} className={factInput} />
+		</Fact>
+	);
+}
+
+/** Cierre previsto: a mano, salvo que el deal enlazado ya traiga su fecha. */
+function CloseDateFact({ poc, today, className }: { poc: Poc; today: string; className?: string }) {
+	const a = useActions();
+	const date = pocCloseDate(poc);
+	if (date && poc.hubspot_deal_id && poc.hubspot_close_date)
+		return (
+			<Fact icon={<Target />} label="Cierre previsto" className={className}>
+				<div className="flex h-6 items-baseline gap-1.5" title="Viene del deal de HubSpot">
+					<span className="text-[13px] font-medium">{formatDay(date, today)}</span>
+					<span className="text-[11px] text-fg-3">de HubSpot</span>
+				</div>
+			</Fact>
+		);
+	return (
+		<DateFact
+			icon={<Target />}
+			label="Cierre previsto"
+			value={poc.expected_close_date}
+			today={today}
+			onChange={(v) => a.updatePoc(poc.id, { expected_close_date: v })}
+			className={className}
+		/>
+	);
+}
+
 /** Una fecha de la ficha, con su calendario. `hint` va debajo (la cuenta atrás de la entrega, por ejemplo). */
 function DateFact({
 	icon,
@@ -195,8 +232,8 @@ function TargetEndHint({ poc, today }: { poc: Poc; today: string }) {
 export function PocFacts({ poc, today }: { poc: Poc; today: string }) {
 	const a = useActions();
 	return (
-		<div className="mb-4 grid grid-cols-6 gap-2.5">
-			<OwnerFact poc={poc} className="col-span-2" />
+		<div className="mb-4 grid grid-cols-12 gap-2.5">
+			<OwnerFact poc={poc} className="col-span-4" />
 			<DateFact
 				icon={<CalendarDays />}
 				label="Fecha de inicio"
@@ -204,7 +241,7 @@ export function PocFacts({ poc, today }: { poc: Poc; today: string }) {
 				today={today}
 				onChange={(v) => a.updatePoc(poc.id, { start_date: v })}
 				hint={<FinishedHint poc={poc} today={today} />}
-				className="col-span-2"
+				className="col-span-4"
 			/>
 			<DateFact
 				icon={<CalendarClock />}
@@ -213,10 +250,12 @@ export function PocFacts({ poc, today }: { poc: Poc; today: string }) {
 				today={today}
 				onChange={(v) => a.updatePoc(poc.id, { target_end_date: v })}
 				hint={<TargetEndHint poc={poc} today={today} />}
-				className="col-span-2"
+				className="col-span-4"
 			/>
 			<AmountFact poc={poc} className="col-span-3" />
+			<CloseDateFact poc={poc} today={today} className="col-span-3" />
 			<PartnerFact poc={poc} className="col-span-3" />
+			<CompetitorFact poc={poc} className="col-span-3" />
 		</div>
 	);
 }
@@ -270,7 +309,7 @@ function PortalFact({ poc }: { poc: Poc }) {
 	const a = useActions();
 	const portal = useDraft(poc.portal_url, (v) => a.updatePoc(poc.id, { portal_url: v }));
 	return (
-		<Fact icon={<Globe />} label="Portal de licitación">
+		<Fact icon={<Globe />} label="Portal de licitación" className="col-span-4">
 			<div className="flex h-6 items-center gap-1">
 				<input {...portal} placeholder="Pega el enlace" onKeyDown={blurOnEnter} className={cx(factInput, 'flex-1 font-normal')} title={poc.portal_url ?? undefined} />
 				{poc.portal_url && (
@@ -292,9 +331,7 @@ export function RfpFacts({ poc, today }: { poc: Poc; today: string }) {
 			<OwnerFact poc={poc} />
 			<AmountFact poc={poc} />
 			<PartnerFact poc={poc} />
-			<Fact icon={<Hash />} label="Nº de expediente">
-				<input {...tender} placeholder="Sin expediente" onKeyDown={blurOnEnter} className={factInput} />
-			</Fact>
+			<CompetitorFact poc={poc} />
 			<DateFact
 				icon={<CircleHelp />}
 				label="Límite de preguntas"
@@ -311,6 +348,9 @@ export function RfpFacts({ poc, today }: { poc: Poc; today: string }) {
 				hint={<SubmissionHint poc={poc} today={today} />}
 			/>
 			<DateFact icon={<Award />} label="Adjudicación prevista" value={poc.award_date} today={today} onChange={(v) => a.updatePoc(poc.id, { award_date: v })} />
+			<Fact icon={<Hash />} label="Nº de expediente">
+				<input {...tender} placeholder="Sin expediente" onKeyDown={blurOnEnter} className={factInput} />
+			</Fact>
 			<PortalFact poc={poc} />
 		</div>
 	);

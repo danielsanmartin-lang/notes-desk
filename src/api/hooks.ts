@@ -43,6 +43,8 @@ import type {
 	Suggestions,
 	WeekDetail,
 	WeekSummary,
+	OpenTasksChoice,
+	PendingDecision,
 } from './types';
 
 export type ListView = 'today' | 'upcoming' | 'followups' | 'tasks' | 'poc' | 'trash';
@@ -73,6 +75,7 @@ export const usePoc = (id: number) =>
 		retry: false,
 	});
 export const usePocPlanAlerts = () => useQuery({ queryKey: ['poc-plan-alerts'], queryFn: () => api<PocPlanAlerts>('/pocs/plan-alerts') });
+export const usePendingDecisions = () => useQuery({ queryKey: ['pending-decisions'], queryFn: () => api<PendingDecision[]>('/pocs/decisions') });
 export const useRfpDeadlines = () => useQuery({ queryKey: ['rfp-deadlines'], queryFn: () => api<RfpDeadline[]>('/rfps/deadlines') });
 /** Documentos de una PoC o RFP. Se refresca al volver a la ventana: lo que se deje en la carpeta desde Finder también sale. */
 export const useDocuments = (pocId: number, enabled = true) =>
@@ -217,12 +220,16 @@ export function useActions() {
 					paused_until?: string | null;
 					body?: string;
 					date?: string | null;
-					lost_reason?: string | null;
-					lost_reason_note?: string | null;
+					reasons?: string[];
+					note?: string | null;
+					competitor?: string | null;
+					open_tasks?: OpenTasksChoice | null;
+					recontact_date?: string | null;
 				},
 			) => post<Poc>(`/pocs/${id}/status`, body),
-			setLostReason: (id: number, body: { lost_reason: string | null; lost_reason_note: string | null }) =>
-				post<Poc>(`/pocs/${id}/lost-reason`, body),
+			/** Razones, detalle y competidor de una ya concluida. */
+			setOutcome: (id: number, body: { reasons: string[]; note: string | null; competitor?: string | null }) =>
+				post<Poc>(`/pocs/${id}/outcome`, body),
 			deletePoc: (id: number) => run(api(`/pocs/${id}`, { method: 'DELETE' })),
 			pocNote: (id: number, body: string) => post<Activity>(`/pocs/${id}/note`, { body }),
 			snoozeStale: (id: number, until: string | null) => post(`/pocs/${id}/stale-snooze`, { until }),
