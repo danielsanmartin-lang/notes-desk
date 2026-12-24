@@ -37,9 +37,10 @@
 	--status-critical: #d03b3b;
 	--grid: #ebeae6;
 	--axis: #c3c2b7;
-	/* Regiones: violeta y amarillo de la paleta validada, distintos de las tres series de actividad. */
+	/* Regiones: violeta, amarillo y magenta de la paleta validada, distintos de las tres series de actividad. */
 	--region-iberia: #6250d6;
 	--region-latam: #eda100;
+	--region-dach: #d55181;
 	--region-none: #888780;
 	color-scheme: light;
 }
@@ -77,6 +78,7 @@
 	--series-3: #199e70;
 	--region-iberia: #9085e9;
 	--region-latam: #c98500;
+	--region-dach: #d55181;
 	--grid: rgb(232 234 250 / 0.07);
 	--axis: rgb(232 234 250 / 0.18);
 	color-scheme: dark;

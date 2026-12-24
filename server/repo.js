@@ -17,7 +17,7 @@ import {
 } from '../shared/dates.js';
 import { cleanHubspotStages, companyUrl, parseHubspotCompanyRef, parseHubspotRef } from '../shared/hubspot.js';
 import { isCountry } from '../shared/countries.js';
-import { competitorsOf, isOpenPoc, OUTCOME_REASONS, outcomeOf, regionOf, rfpStage, RFP_STAGES, sumByCurrency } from '../shared/pocs.js';
+import { cleanRegion, competitorsOf, isOpenPoc, OUTCOME_REASONS, outcomeOf, regionOf, rfpStage, RFP_STAGES, sumByCurrency } from '../shared/pocs.js';
 import { searchTerms, snippetAround } from '../shared/search.js';
 import { APPEARANCES, THEME_IDS } from '../shared/themes.js';
 import { createAgenda } from './agenda.js';
@@ -2305,7 +2305,7 @@ export function createRepo(db, { now = () => new Date() } = {}) {
 		snoozeStaleDeal,
 		stats: (weeks, region) => ({
 			...statsMod.stats(weeks, region),
-			partners: partnersMod.stats(region === 'iberia' || region === 'latam' ? region : null, statsMod.periodStart(weeks)),
+			partners: partnersMod.stats(cleanRegion(region), statsMod.periodStart(weeks)),
 		}),
 		applyHubspotDeal,
 		listWeeks,

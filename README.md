@@ -17,10 +17,11 @@ place. Everything is stored in a local SQLite database: no account, no cloud.
   - **They replied**: back to *My turn*, or closed.
   - When the date arrives with no reply, it shows up on Home as "Chase again".
 - **Tasks**: a free list, reordered by dragging.
-- **Projects** (PoCs), split by region, with filters (search, status, country, owner, partner, reason), sorting and
-  a **cards or list** view. Each project has its checklist, notes, history, contacts (main contact,
+- **Projects** (PoCs), split into **active** and **paused**, and by region (Iberia, LATAM, DACH) within each, with filters
+  (search, status, region, country, owner, partner, reason), sorting and a **panel or list** view. Each project has its checklist, notes, history, contacts (main contact,
   client admins and partner contact), an optional amount, competitor and expected close date, and **Pause** (its tasks leave Home until
-  you resume it, or until the date you choose). Won and lost projects move to **Closed projects**.
+  you resume it, or until the date you choose). Finished, won and lost projects move to **Closed projects**,
+  split into **pending decision**, **won** and **lost**.
   - Closing a project or RFP (won, lost or declined) asks **why**: tick every reason that applies, the
     first one is the main one. At least one is needed when it is lost; otherwise it is optional. You can
     also note the **competitor** and a detail. It all shows on its page, card and history, and can be
@@ -39,7 +40,8 @@ place. Everything is stored in a local SQLite database: no account, no cloud.
   - Key dates: **questions deadline**, **submission deadline** (with a countdown on the card, the page
     and the sidebar) and **expected award date**, plus the **tender portal** link and the **file number**.
   - Stages: *In preparation* → *Submitted* → *Awarded*, *Lost* or *Declined* (we did not bid). Submitted
-    RFPs keep their tasks on Home; closed ones move to **Closed RFPs**, with their win rate and amount.
+    RFPs keep their tasks on Home and move to **Closed RFPs** as *pending decision*, next to the won, lost and
+    declined ones, with their win rate and amount.
   - **Documentation**: drop PDFs, Word or Excel files onto the RFP (or use *Add*) to keep the tender
     documents and your proposal one click away. *Open* uses the Mac's app for that file, *Show in Finder*
     reveals it, and removing one sends it to the macOS Trash.

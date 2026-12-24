@@ -1,14 +1,14 @@
 // Región, importe, filtros y orden de las PoCs y RFPs. Todo en el cliente: son decenas, no miles.
 
 import { useState } from 'react';
-import { competitorsOf, outcomeOf, pocAmount as sharedPocAmount, pocCloseDate, reasonLabel, regionOf, rfpStage as sharedRfpStage, sumByCurrency } from '../../shared/pocs.js';
+import { boardGroup as sharedBoardGroup, CLOSED_GROUPS, competitorsOf, outcomeOf, pocAmount as sharedPocAmount, pocCloseDate, reasonLabel, REGION_KEYS, regionOf, rfpStage as sharedRfpStage, sumByCurrency } from '../../shared/pocs.js';
 export { OUTCOME_REASONS, outcomeOf, pocCloseDate, reasonLabel, RECONTACT_REASONS } from '../../shared/pocs.js';
 import { daysBetween } from '../../shared/dates.js';
 import { fold } from '../../shared/quickparse.js';
-import type { BlockerOwner, Item, Outcome, Poc, PocKind, RfpStage } from '../api/types';
+import type { BlockerOwner, Item, Outcome, Poc, PocKind, RegionKey, RfpStage } from '../api/types';
 import { money } from './format';
 
-export type Region = 'iberia' | 'latam' | 'none';
+export type Region = RegionKey;
 
 /** Cómo se llama cada tipo en la interfaz. */
 export const KIND_LABEL: Record<PocKind, string> = { poc: 'PoC', rfp: 'RFP' };
@@ -38,11 +38,16 @@ export function mainReason(p: Poc) {
 /** En curso: activa, en pausa o finalizada (la prueba terminó, pero el cliente aún no ha decidido). */
 export const isOpenPoc = (p: Pick<Poc, 'status'>) => p.status === 'active' || p.status === 'paused' || p.status === 'finished';
 
+/** Apartado del tablero: en curso, activas o en pausa; en concluidas, pendientes de decisión, ganadas, perdidas o descartadas. */
+export type BoardGroup = 'active' | 'paused' | 'pending' | 'won' | 'lost' | 'declined';
+type Grouped = Pick<Poc, 'kind' | 'status' | 'submitted_at' | 'close_reason'>;
+export const boardGroup = (p: Grouped) => sharedBoardGroup(p) as BoardGroup;
+
 /**
- * En el tablero de concluidas: ganada, perdida o finalizada (en una RFP, también descartada, que se guarda como
- * perdida). Una finalizada sigue viva para lo demás (sus tareas, su importe en curso): ver isOpenPoc.
+ * En el tablero de concluidas: ganada, perdida, descartada o pendiente de decisión (PoC finalizada o RFP presentada).
+ * Una pendiente sigue viva para lo demás (sus tareas, su importe en curso): ver isOpenPoc.
  */
-export const isClosed = (p: Pick<Poc, 'status'>) => p.status === 'won' || p.status === 'lost' || p.status === 'finished';
+export const isClosed = (p: Grouped) => CLOSED_GROUPS.includes(boardGroup(p));
 
 export const BLOCKER_OWNER_LABEL: Record<BlockerOwner, string> = {
 	client: 'Cliente',
@@ -97,11 +102,12 @@ export function deadlineInfo(p: Pick<Poc, 'submission_deadline' | 'submitted_at'
 }
 
 export const region = (country: string | null): Region => regionOf(country);
-/** Divisa por defecto según el país: euros en Iberia, dólares en LATAM. */
+/** Divisa por defecto según el país: euros en Iberia y DACH, dólares en LATAM. */
 export const defaultCurrency = (country: string | null) => (region(country) === 'latam' ? 'USD' : 'EUR');
 
-export const REGION_LABEL: Record<Region, string> = { iberia: 'Iberia', latam: 'LATAM', none: 'Sin país' };
-export const REGIONS: Region[] = ['iberia', 'latam', 'none'];
+export const REGION_LABEL: Record<Region, string> = { iberia: 'Iberia', latam: 'LATAM', dach: 'DACH', none: 'Sin país' };
+export const REGIONS = REGION_KEYS as Region[];
+export const REGION_ICON: Record<Region, string> = { iberia: '🇪🇸 🇵🇹', latam: '🇲🇽 🇨🇴 🇦🇷', dach: '🇩🇪 🇦🇹 🇨🇭', none: '🏳️' };
 
 const REGION_NAMES = (() => {
 	try {
@@ -181,9 +187,9 @@ export interface PocFilterState {
 	partner: string;
 	/** Desenlace y razón: «lost:budget». Con «lost:none», las que no tienen ninguna apuntada. */
 	reason: string;
-	// Los tres siguientes solo se ponen al llegar desde Estadísticas.
-	competitor: string;
 	region: '' | Region;
+	// Los dos siguientes solo se ponen al llegar desde Estadísticas.
+	competitor: string;
 	/** Cerradas desde esta fecha, incluida. */
 	from: string;
 }

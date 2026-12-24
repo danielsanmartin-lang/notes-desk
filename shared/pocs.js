@@ -1,10 +1,18 @@
 // Región e importe de una PoC. Lo usan el servidor (estadísticas) y la interfaz.
 
-/** Iberia: España, Portugal y Andorra (la lleva el equipo de España). El resto, LATAM. */
+/** Iberia: España, Portugal y Andorra (la lleva el equipo de España). */
 export const IBERIA = new Set(['ES', 'PT', 'AD']);
+/** DACH: Alemania, Austria, Suiza y Liechtenstein. */
+export const DACH = new Set(['DE', 'AT', 'CH', 'LI']);
 
-/** @returns {'iberia' | 'latam' | 'none'} */
-export const regionOf = (country) => (!country ? 'none' : IBERIA.has(country) ? 'iberia' : 'latam');
+/** Las regiones, en el orden en que se enseñan ('none' = sin país). */
+export const REGION_KEYS = ['iberia', 'latam', 'dach', 'none'];
+
+/** Lo que no es Iberia ni DACH cuenta como LATAM. @returns {'iberia' | 'latam' | 'dach' | 'none'} */
+export const regionOf = (country) => (!country ? 'none' : IBERIA.has(country) ? 'iberia' : DACH.has(country) ? 'dach' : 'latam');
+
+/** La región por la que se filtra, o null si no es ninguna (todas). */
+export const cleanRegion = (r) => (r !== 'none' && REGION_KEYS.includes(r) ? r : null);
 
 /** El importe del deal de HubSpot si lo hay; si no, el que se puso a mano. */
 export function pocAmount(p) {
@@ -38,6 +46,20 @@ export const RFP_STAGES = ['preparing', 'submitted', 'won', 'lost', 'declined'];
 
 /** ¿Sigue viva? (en curso: activa, en pausa o finalizada a la espera de decisión; concluida: ganada, perdida o descartada). */
 export const isOpenPoc = (p) => p.status === 'active' || p.status === 'paused' || p.status === 'finished';
+
+/**
+ * En qué apartado de su tablero va. En curso: 'active' o 'paused' (una RFP en preparación es 'active').
+ * Concluidas: 'pending' (PoC finalizada o RFP presentada, a falta de que decida el cliente), 'won', 'lost' o 'declined'.
+ */
+export function boardGroup(p) {
+	const outcome = outcomeOf(p);
+	if (outcome) return outcome;
+	if (p.status === 'finished' || (p.kind === 'rfp' && p.submitted_at)) return 'pending';
+	return p.status === 'paused' ? 'paused' : 'active';
+}
+
+export const OPEN_GROUPS = ['active', 'paused'];
+export const CLOSED_GROUPS = ['pending', 'won', 'lost', 'declined'];
 
 /** Razones por las que se pierde una PoC o una RFP (en el orden en que se ofrecen). */
 export const LOST_REASONS = [

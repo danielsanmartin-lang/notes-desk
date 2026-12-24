@@ -1,4 +1,4 @@
-// Selector de país con buscador: bandera, nombre en castellano y código. Arriba, Iberia y LATAM.
+// Selector de país con buscador: bandera, nombre en castellano y código. Arriba, Iberia, LATAM y DACH.
 
 import { Command } from 'cmdk';
 import { ChevronDown, X } from 'lucide-react';
@@ -100,7 +100,7 @@ export function CountryPicker({
 						results.map(row)
 					) : (
 						<>
-							<Command.Group heading="Iberia y LATAM" className={groupClass}>
+							<Command.Group heading="Iberia, LATAM y DACH" className={groupClass}>
 								{FREQUENT.map(row)}
 							</Command.Group>
 							<Command.Group heading="Todos los países" className={groupClass}>

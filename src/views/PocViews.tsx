@@ -38,6 +38,7 @@ import {
 	useSettings,
 	useToday,
 } from '../api/hooks';
+import { CLOSED_GROUPS, OPEN_GROUPS } from '../../shared/pocs.js';
 import type { Item, Outcome, Poc, PocKind, RfpStage } from '../api/types';
 import { Chip, DueChip, EmptyState, PocDot, ProgressBar } from '../components/bits';
 import { StatTile } from '../components/charts';
@@ -71,6 +72,7 @@ import { openExternal } from '../lib/bridge';
 import { cx, flagEmoji, money, plural } from '../lib/format';
 import {
 	BLOCKER_OWNER_SHORT,
+	boardGroup,
 	closeDateOf,
 	countryName,
 	deadlineInfo,
@@ -90,6 +92,7 @@ import {
 	pocCloseDate,
 	reasonLabel,
 	region,
+	REGION_ICON,
 	REGION_LABEL,
 	REGIONS,
 	RFP_STAGE_LABEL,
@@ -98,6 +101,7 @@ import {
 	targetEndInfo,
 	totalsByCurrency,
 	usePersistentState,
+	type BoardGroup,
 	type PocFilterState,
 	type PocSort,
 	type Region,
@@ -117,13 +121,13 @@ const RFP_STAGE_CHIP: Record<RfpStage, { tone: 'accent' | 'teal' | 'ok' | 'dange
 	declined: { tone: 'neutral', icon: <Ban /> },
 };
 
-function StatusChip({ poc, today }: { poc: Pick<Poc, 'kind' | 'status' | 'paused_until' | 'finished_at' | 'submitted_at' | 'close_reason'>; today: string }) {
+function StatusChip({ poc, today, short }: { /** Sin la fecha de presentación (en la lista ya sale bajo la entrega). */ short?: boolean; poc: Pick<Poc, 'kind' | 'status' | 'paused_until' | 'finished_at' | 'submitted_at' | 'close_reason'>; today: string }) {
 	if (poc.kind === 'rfp') {
 		const stage = rfpStage(poc);
 		const c = RFP_STAGE_CHIP[stage];
 		return (
 			<Chip tone={c.tone} icon={c.icon}>
-				{stage === 'submitted' && poc.submitted_at ? `Presentada el ${formatDay(poc.submitted_at, today)}` : RFP_STAGE_LABEL[stage]}
+				{stage === 'submitted' && poc.submitted_at && !short ? `Presentada el ${formatDay(poc.submitted_at, today)}` : RFP_STAGE_LABEL[stage]}
 			</Chip>
 		);
 	}
@@ -226,6 +230,8 @@ function RfpCard({ poc, today }: { poc: Poc; today: string }) {
 						<span className="min-w-0 flex-1 truncate text-fg">{poc.next.title}</span>
 						{poc.next.due_date && <DueChip date={poc.next.due_date} today={today} />}
 					</div>
+				) : stage === 'submitted' ? (
+					<span className="text-fg-2">Pendiente de la decisión del cliente</span>
 				) : (
 					<span className="text-fg-3">{poc.total ? 'Todas las tareas hechas' : 'Añade la primera tarea'}</span>
 				)}
@@ -370,14 +376,15 @@ const COLUMNS: Record<PocKind, { label: string; sort?: SortKey; className?: stri
 		{ label: 'Siguiente tarea' },
 	],
 };
-const LIST_GRID = 'grid grid-cols-[minmax(170px,1.6fr)_118px_minmax(90px,0.8fr)_96px_96px_82px_100px_minmax(140px,1.4fr)] items-center gap-3';
+const LIST_GRID = 'grid grid-cols-[minmax(150px,1.6fr)_160px_minmax(78px,0.7fr)_94px_88px_80px_78px_minmax(108px,1.4fr)] items-center gap-2.5';
 
-function PocTable({ kind, pocs, today, sort, onSort }: { kind: PocKind; pocs: Poc[]; today: string; sort: PocSort; onSort: (s: PocSort) => void }) {
+/** La lista de un apartado: una sola tabla, con una fila de título por región. */
+function PocTable({ kind, regions, today, sort, onSort }: { kind: PocKind; regions: RegionList[]; today: string; sort: PocSort; onSort: (s: PocSort) => void }) {
 	const go = useUI((s) => s.go);
 	const rfp = kind === 'rfp';
 	return (
 		<div className="overflow-x-auto rounded-xl border border-line bg-raised">
-			<div className={cx(LIST_GRID, 'min-w-[980px] border-b border-line px-3 py-2 text-[11px] font-semibold text-fg-3')}>
+			<div className={cx(LIST_GRID, 'min-w-[930px] border-b border-line px-3 py-2 text-[11px] font-semibold text-fg-3')}>
 				{COLUMNS[kind].map((c) =>
 					c.sort ? (
 						<button
@@ -396,87 +403,94 @@ function PocTable({ kind, pocs, today, sort, onSort }: { kind: PocKind; pocs: Po
 					),
 				)}
 			</div>
-			{pocs.map((p) => {
-				const amount = pocAmount(p);
-				const closeDate = closeDateOf(p);
-				return (
-					<button
-						key={p.id}
-						type="button"
-						onClick={() => go({ kind: 'poc', id: p.id })}
-						className={cx(LIST_GRID, 'min-w-[980px] w-full border-b border-line px-3 py-2.5 text-left text-[12.5px] last:border-b-0 hover:bg-hover')}
-					>
-						<span className="flex min-w-0 items-center gap-2">
-							<PocDot color={p.color} />
-							<span className="min-w-0">
-								<span className="block truncate font-medium">
-									{p.name} <span className="font-normal">{flagEmoji(p.country)}</span>
+			{regions.map(({ r, list }) => (
+				<div key={r} className="min-w-[930px] border-b border-line last:border-b-0">
+					<div className="border-b border-line bg-panel px-3 py-1.5">
+						<RegionTitle r={r} list={list} />
+					</div>
+					{list.map((p) => {
+						const amount = pocAmount(p);
+						const closeDate = closeDateOf(p);
+						return (
+							<button
+								key={p.id}
+								type="button"
+								onClick={() => go({ kind: 'poc', id: p.id })}
+								className={cx(LIST_GRID, 'w-full border-b border-line px-3 py-2.5 text-left text-[12.5px] last:border-b-0 hover:bg-hover')}
+							>
+								<span className="flex min-w-0 items-center gap-2">
+									<PocDot color={p.color} />
+									<span className="min-w-0">
+										<span className="block truncate font-medium">
+											{p.name} <span className="font-normal">{flagEmoji(p.country)}</span>
+										</span>
+										<span className="block truncate text-[11.5px] text-fg-3">
+											{p.company ?? '—'}
+											{p.partner && ` · vía ${p.partner}`}
+										</span>
+									</span>
 								</span>
-								<span className="block truncate text-[11.5px] text-fg-3">
-									{p.company ?? '—'}
-									{p.partner && ` · vía ${p.partner}`}
+								<span className="min-w-0 space-y-1">
+									<StatusChip poc={p} today={today} short />
+									{mainReason(p) && (
+										<span className="block truncate text-[11px] text-fg-3" title={outcomeWhy(outcomeOf(p)!, { reasons: p.outcome_reasons, competitor: p.competitor }) ?? undefined}>
+											{mainReason(p)}
+										</span>
+									)}
+									{p.open_blockers_count > 0 && (
+										<Chip tone="danger" icon={<ShieldAlert />}>
+											{p.open_blockers_count === 1 ? 'Bloqueada' : `${p.open_blockers_count} bloqueos`}
+										</Chip>
+									)}
 								</span>
-							</span>
-						</span>
-						<span className="min-w-0 space-y-1">
-							<StatusChip poc={p} today={today} />
-							{mainReason(p) && (
-								<span className="block truncate text-[11px] text-fg-3" title={outcomeWhy(outcomeOf(p)!, { reasons: p.outcome_reasons, competitor: p.competitor }) ?? undefined}>
-									{mainReason(p)}
+								<span className="flex min-w-0 items-center gap-1.5">
+									{p.owner ? (
+										<>
+											<Avatar name={p.owner} color={p.color} size={20} />
+											<span className="truncate text-fg-2">{p.owner.split(' ')[0]}</span>
+										</>
+									) : (
+										<span className="text-fg-3">—</span>
+									)}
 								</span>
-							)}
-							{p.open_blockers_count > 0 && (
-								<Chip tone="danger" icon={<ShieldAlert />}>
-									{p.open_blockers_count === 1 ? 'Bloqueada' : `${p.open_blockers_count} bloqueos`}
-								</Chip>
-							)}
-						</span>
-						<span className="flex min-w-0 items-center gap-1.5">
-							{p.owner ? (
-								<>
-									<Avatar name={p.owner} color={p.color} size={20} />
-									<span className="truncate text-fg-2">{p.owner.split(' ')[0]}</span>
-								</>
-							) : (
-								<span className="text-fg-3">—</span>
-							)}
-						</span>
-						{rfp ? (
-							<span className="min-w-0 text-fg-2">
-								{p.submission_deadline ? formatDay(p.submission_deadline, today) : '—'}
-								<RfpDeadlineHint poc={p} today={today} />
-							</span>
-						) : (
-							<span className="min-w-0 text-fg-2">
-								{p.start_date ? formatDay(p.start_date, today) : '—'}
-								<span className="block text-[11px] text-fg-3">
-									{targetEndInfo(p, today)?.label ?? openSince(p, today).label}
+								{rfp ? (
+									<span className="min-w-0 text-fg-2">
+										{p.submission_deadline ? formatDay(p.submission_deadline, today) : '—'}
+										<RfpDeadlineHint poc={p} today={today} />
+									</span>
+								) : (
+									<span className="min-w-0 text-fg-2">
+										{p.start_date ? formatDay(p.start_date, today) : '—'}
+										<span className="block text-[11px] text-fg-3">
+											{targetEndInfo(p, today)?.label ?? openSince(p, today).label}
+										</span>
+									</span>
+								)}
+								<span className={cx('text-right font-semibold tabular-nums', !amount && 'font-normal text-fg-3')}>{formatAmount(amount) ?? '—'}</span>
+								<span className="text-fg-2">
+									{rfp ? (p.award_date ? formatDay(p.award_date, today) : '—') : closeDate ? formatDay(closeDate, today) : '—'}
 								</span>
-							</span>
-						)}
-						<span className={cx('text-right font-semibold tabular-nums', !amount && 'font-normal text-fg-3')}>{formatAmount(amount) ?? '—'}</span>
-						<span className="text-fg-2">
-							{rfp ? (p.award_date ? formatDay(p.award_date, today) : '—') : closeDate ? formatDay(closeDate, today) : '—'}
-						</span>
-						<span className="flex items-center gap-2">
-							<span className="w-12">
-								<ProgressBar done={p.done} total={p.total} color={p.color} />
-							</span>
-							<span className="text-[11.5px] text-fg-3 tabular-nums">{p.total ? `${p.done}/${p.total}` : '—'}</span>
-						</span>
-						<span className="flex min-w-0 items-center gap-1.5">
-							{p.next ? (
-								<>
-									<span className="truncate">{p.next.title}</span>
-									{p.next.due_date && <DueChip date={p.next.due_date} today={today} />}
-								</>
-							) : (
-								<span className="text-fg-3">—</span>
-							)}
-						</span>
-					</button>
-				);
-			})}
+								<span className="flex items-center gap-2">
+									<span className="w-9 shrink-0">
+										<ProgressBar done={p.done} total={p.total} color={p.color} />
+									</span>
+									<span className="text-[11.5px] text-fg-3 tabular-nums">{p.total ? `${p.done}/${p.total}` : '—'}</span>
+								</span>
+								<span className="flex min-w-0 items-center gap-1.5">
+									{p.next ? (
+										<>
+											<span className="truncate">{p.next.title}</span>
+											{p.next.due_date && <DueChip date={p.next.due_date} today={today} />}
+										</>
+									) : (
+										<span className="text-fg-3">—</span>
+									)}
+								</span>
+							</button>
+						);
+					})}
+				</div>
+			))}
 		</div>
 	);
 }
@@ -489,8 +503,6 @@ function RfpDeadlineHint({ poc, today }: { poc: Poc; today: string }) {
 	return null;
 }
 
-const REGION_ICON: Record<Region, string> = { iberia: '🇪🇸 🇵🇹', latam: '🌎', none: '🏳️' };
-
 type StatusOption = { value: StatusFilter; label: string };
 const STATUSES: Record<PocKind, { open: StatusOption[]; closed: StatusOption[] }> = {
 	poc: {
@@ -501,20 +513,18 @@ const STATUSES: Record<PocKind, { open: StatusOption[]; closed: StatusOption[] }
 		],
 		closed: [
 			{ value: 'all', label: 'Todas' },
+			{ value: 'finished', label: 'Pendientes de decisión' },
 			{ value: 'won', label: 'Ganadas' },
 			{ value: 'lost', label: 'Perdidas' },
-			{ value: 'finished', label: 'Finalizadas' },
 		],
 	},
 	rfp: {
-		open: [
-			{ value: 'all', label: 'Todas' },
-			{ value: 'preparing', label: 'En preparación' },
-			{ value: 'submitted', label: 'Presentadas' },
-		],
+		// En curso solo quedan las que se están preparando: al presentarla pasa a concluidas, pendiente de decisión.
+		open: [{ value: 'all', label: 'Todas' }],
 		closed: [
 			{ value: 'all', label: 'Todas' },
-			{ value: 'won', label: 'Adjudicadas' },
+			{ value: 'submitted', label: 'Pendientes de decisión' },
+			{ value: 'won', label: 'Ganadas' },
 			{ value: 'lost', label: 'Perdidas' },
 			{ value: 'declined', label: 'Descartadas' },
 		],
@@ -544,12 +554,95 @@ const BOARD = {
 		closedTitle: 'RFPs concluidas',
 		newLabel: 'Nueva RFP',
 		emptyOpen: ['Ninguna RFP en curso', 'Crea una RFP para llevar sus fechas límite, su documentación y todo lo que falta hasta entregarla.'],
-		emptyClosed: ['Aún no hay RFPs concluidas', 'Cuando marques una RFP como adjudicada, perdida o descartada, pasará aquí con su resumen.'],
+		emptyClosed: ['Aún no hay RFPs concluidas', 'Cuando presentes una RFP pasará aquí, pendiente de decisión, hasta que la marques como adjudicada o perdida.'],
 		defaultSort: { key: 'deadline', dir: 'asc' } as PocSort,
 	},
 } satisfies Record<PocKind, unknown>;
 
-/** Tablero de PoCs o RFPs (en curso o concluidas) con filtros, orden, tarjetas o lista y secciones por región. */
+/** Título e icono de cada apartado del tablero, y lo que se lee si está vacío («Ninguna PoC en pausa»). */
+const GROUPS: Record<BoardGroup, { label: string; icon: ReactNode; iconClass: string; empty: string }> = {
+	active: { label: 'Activas', icon: <Play />, iconClass: 'bg-ok-soft text-ok', empty: 'activa' },
+	paused: { label: 'En pausa', icon: <Pause />, iconClass: 'bg-warn-soft text-warn', empty: 'en pausa' },
+	pending: { label: 'Pendientes de decisión', icon: <Flag />, iconClass: 'bg-teal-soft text-teal', empty: 'pendiente de decisión' },
+	won: { label: 'Ganadas', icon: <Trophy />, iconClass: 'bg-ok-soft text-ok', empty: 'ganada' },
+	lost: { label: 'Perdidas', icon: <ThumbsDown />, iconClass: 'bg-danger-soft text-danger', empty: 'perdida' },
+	declined: { label: 'Descartadas', icon: <Ban />, iconClass: 'bg-hover text-fg-2', empty: 'descartada' },
+};
+
+type RegionList = { r: Region; list: Poc[] };
+
+/** «🇲🇽 🇨🇴 🇦🇷 LATAM 3 · 45.000 US$», encima de las tarjetas o como fila de la lista. */
+function RegionTitle({ r, list }: RegionList) {
+	const total = totalsByCurrency(list);
+	return (
+		<h3 className="flex items-baseline gap-2 text-[12.5px] font-semibold text-fg-2">
+			<span>
+				<span className="mr-1.5">{REGION_ICON[r]}</span>
+				{REGION_LABEL[r]}
+			</span>
+			<span className="font-normal text-fg-3">{list.length}</span>
+			{total && <span className="font-normal text-fg-3">{total}</span>}
+			{r === 'none' && <span className="text-[11.5px] font-normal text-fg-3">Ponles país para que salgan en su región</span>}
+		</h3>
+	);
+}
+
+/** Un apartado del tablero (activas, ganadas…) con sus PoCs o RFPs por región, en tarjetas o en lista. */
+function BoardSection({ group, kind, list, filtered, mode, today, sort, onSort }: {
+	group: BoardGroup;
+	kind: PocKind;
+	list: Poc[];
+	filtered: boolean;
+	mode: PocViewMode;
+	today: string;
+	sort: PocSort;
+	onSort: (s: PocSort) => void;
+}) {
+	const g = GROUPS[group];
+	const noun = BOARD[kind].noun;
+	const label = kind === 'rfp' && group === 'active' ? RFP_STAGE_LABEL.preparing : g.label;
+	const empty = kind === 'rfp' && group === 'active' ? 'en preparación' : g.empty;
+	const total = totalsByCurrency(list);
+	const byRegion = REGIONS.map((r) => ({ r, list: list.filter((p) => region(p.country) === r) }));
+	const regions = byRegion.filter((x) => x.list.length);
+	const missing = byRegion.filter((x) => !x.list.length && x.r !== 'none').map((x) => REGION_LABEL[x.r]);
+	return (
+		<section className="mb-9">
+			<div className="mb-3 flex items-center gap-2.5">
+				<span className={cx('flex size-6 shrink-0 items-center justify-center rounded-lg [&_svg]:size-3.5', g.iconClass)}>{g.icon}</span>
+				<h2 className="font-display text-[16px] font-semibold">{label}</h2>
+				<span className="text-[12px] text-fg-3">{plural(list.length, noun[0], noun[1])}</span>
+				{total && <span className="text-[12.5px] font-medium text-fg-2">{total}</span>}
+			</div>
+			{!list.length ? (
+				<div className="rounded-xl border border-dashed border-line-strong px-4 py-3.5 text-[12.5px] text-fg-3">
+					Ninguna {noun[0]} {empty}.
+				</div>
+			) : mode === 'list' ? (
+				<PocTable kind={kind} regions={regions} today={today} sort={sort} onSort={onSort} />
+			) : (
+				<div className="space-y-5">
+					{regions.map((x) => (
+						<div key={x.r}>
+							<div className="mb-2">
+								<RegionTitle {...x} />
+							</div>
+							<div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3">
+								{x.list.map((p) => (
+									<PocCard key={p.id} poc={p} today={today} />
+								))}
+							</div>
+						</div>
+					))}
+				</div>
+			)}
+			{/* Con filtros no se dice: puede haberlas y estar ocultas. */}
+			{!filtered && list.length > 0 && missing.length > 0 && <p className="mt-2 text-[11.5px] text-fg-3">Ninguna en {missing.join(' ni en ')}.</p>}
+		</section>
+	);
+}
+
+/** Tablero de PoCs o RFPs (en curso o concluidas) con filtros, orden, panel o lista, y apartados por estado y región. */
 function PocBoard({ kind, closed }: { kind: PocKind; closed: boolean }) {
 	const today = useToday();
 	const { data: pocs = [], isLoading } = usePocs();
@@ -568,18 +661,22 @@ function PocBoard({ kind, closed }: { kind: PocKind; closed: boolean }) {
 	const stageCount = (stage: RfpStage) => base.filter((p) => rfpStage(p) === stage).length;
 	const won = base.filter((p) => p.status === 'won');
 	const lost = base.filter((p) => (kind === 'rfp' ? rfpStage(p) === 'lost' : p.status === 'lost'));
-	const finished = kind === 'poc' ? base.filter((p) => p.status === 'finished').length : 0;
+	const pending = base.filter((p) => boardGroup(p) === 'pending').length;
 	const declined = kind === 'rfp' ? stageCount('declined') : 0;
 	const [emptyTitle, emptyText] = closed ? b.emptyClosed : b.emptyOpen;
-	const nouns = (n: number) => plural(n, b.noun[0], b.noun[1]);
+	const filtered = hasFilters(filters);
+	const groups = ((closed ? CLOSED_GROUPS : OPEN_GROUPS) as BoardGroup[])
+		.map((group) => ({ group, all: base.filter((p) => boardGroup(p) === group), list: shown.filter((p) => boardGroup(p) === group) }))
+		// Con filtros solo salen los apartados con resultados. Las RFPs no se pausan y solo ellas se descartan: esos, si hay alguna.
+		.filter((g) => (filtered ? g.list.length : g.all.length || !(g.group === 'declined' || (kind === 'rfp' && g.group === 'paused'))));
 
 	const subtitle =
 		kind === 'rfp'
 			? closed
-				? `${plural(won.length, 'adjudicada', 'adjudicadas')} · ${plural(lost.length, 'perdida', 'perdidas')} · ${plural(declined, 'descartada', 'descartadas')}`
-				: `${stageCount('preparing')} en preparación · ${plural(stageCount('submitted'), 'presentada', 'presentadas')}`
+				? `${plural(pending, 'pendiente', 'pendientes')} de decisión · ${plural(won.length, 'ganada', 'ganadas')} · ${plural(lost.length, 'perdida', 'perdidas')}${declined ? ` · ${plural(declined, 'descartada', 'descartadas')}` : ''}`
+				: `${stageCount('preparing')} en preparación`
 			: closed
-				? `${plural(won.length, 'ganada', 'ganadas')} · ${plural(lost.length, 'perdida', 'perdidas')} · ${plural(finished, 'finalizada', 'finalizadas')}`
+				? `${plural(pending, 'pendiente', 'pendientes')} de decisión · ${plural(won.length, 'ganada', 'ganadas')} · ${plural(lost.length, 'perdida', 'perdidas')}`
 				: `${plural(base.filter((p) => p.status === 'active').length, 'activa', 'activas')} · ${base.filter((p) => p.status === 'paused').length} en pausa`;
 
 	return (
@@ -600,16 +697,12 @@ function PocBoard({ kind, closed }: { kind: PocKind; closed: boolean }) {
 			<ViewBody className="max-w-[1180px]">
 				{closed && base.length > 0 && (
 					<div className="mb-5 grid grid-cols-5 gap-2.5">
-						<StatTile label={kind === 'rfp' ? 'Adjudicadas' : 'Ganadas'} value={won.length} />
-						<StatTile label="Perdidas" value={lost.length} />
-						{kind === 'rfp' ? (
-							<StatTile label="Descartadas" value={declined} hint="No nos presentamos" />
-						) : (
-							<StatTile label="Finalizadas" value={finished} hint="Pendientes de decisión" />
-						)}
+						<StatTile label="Pendientes de decisión" value={pending} />
+						<StatTile label="Ganadas" value={won.length} />
+						<StatTile label="Perdidas" value={lost.length} hint={declined ? `Y ${plural(declined, 'descartada', 'descartadas')}` : undefined} />
 						<StatTile label="Tasa de éxito" value={won.length + lost.length ? `${Math.round((won.length / (won.length + lost.length)) * 100)}%` : '—'} />
 						<StatTile
-							label={kind === 'rfp' ? 'Importe adjudicado' : 'Importe ganado'}
+							label="Importe ganado"
 							value={<span className="text-[18px]">{totalsByCurrency(won) ?? '—'}</span>}
 						/>
 					</div>
@@ -632,38 +725,10 @@ function PocBoard({ kind, closed }: { kind: PocKind; closed: boolean }) {
 							onMode={(mode) => setView({ mode })}
 							statuses={statuses}
 						/>
-						{REGIONS.map((r) => {
-							const list = shown.filter((p) => region(p.country) === r);
-							const all = base.filter((p) => region(p.country) === r);
-							// Con filtros, las regiones sin resultados no ocupan sitio (si todo queda vacío, un solo aviso abajo).
-							if (!all.length || (hasFilters(filters) && !list.length)) return null;
-							const total = totalsByCurrency(list);
-							return (
-								<section key={r} className="mb-8">
-									<div className="mb-3 flex items-baseline gap-2.5">
-										<h2 className="font-display text-[16px] font-semibold">
-											<span className="mr-1.5 text-[14px]">{REGION_ICON[r]}</span>
-											{REGION_LABEL[r]}
-										</h2>
-										<span className="text-[12px] text-fg-3">{nouns(list.length)}</span>
-										{total && <span className="text-[12.5px] font-medium text-fg-2">{total}</span>}
-										{r === 'none' && <span className="text-[11.5px] text-fg-3">Ponles país para que salgan en su región</span>}
-									</div>
-									{!list.length ? (
-										<div className="rounded-xl border border-dashed border-line-strong px-4 py-5 text-[12.5px] text-fg-3">Ninguna {b.noun[0]} con estos filtros.</div>
-									) : view.mode === 'list' ? (
-										<PocTable kind={kind} pocs={list} today={today} sort={sort} onSort={setSort} />
-									) : (
-										<div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3">
-											{list.map((p) => (
-												<PocCard key={p.id} poc={p} today={today} />
-											))}
-										</div>
-									)}
-								</section>
-							);
-						})}
-						{hasFilters(filters) && !shown.length && (
+						{groups.map(({ group, list }) => (
+							<BoardSection key={group} group={group} kind={kind} list={list} filtered={filtered} mode={view.mode} today={today} sort={sort} onSort={setSort} />
+						))}
+						{filtered && !shown.length && (
 							<div className="rounded-xl border border-dashed border-line-strong px-4 py-6 text-center text-[12.5px] text-fg-3">
 								Ninguna {b.noun[0]} con estos filtros.{' '}
 								<button type="button" className="text-accent-text" onClick={() => setFilters(EMPTY_FILTERS)}>

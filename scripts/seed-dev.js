@@ -149,6 +149,16 @@ repo.createItem({ category: 'poc', poc_id: sinDecision.id, title: 'Pedir la deci
 at(-20);
 repo.setPocStatus(sinDecision.id, { status: 'finished' });
 
+// DACH, una por apartado.
+at(-15);
+repo.createPoc({ name: 'Empresa 23', company: 'Empresa 23', country: 'DE', partner: 'Partner 3', owner: 'Nombre 11 Apellido 11', start_date: day(-10), amount: 26000, currency: 'EUR' });
+at(-75);
+const dachPausa = repo.createPoc({ name: 'Empresa 24', company: 'Empresa 24', country: 'AT', owner: 'Nombre 0 Apellido 0', start_date: day(-70), amount: 11000, currency: 'EUR' });
+const dachFin = repo.createPoc({ name: 'Empresa 25', company: 'Empresa 25', country: 'CH', owner: 'Nombre 11 Apellido 11', start_date: day(-72), amount: 34000, currency: 'EUR' });
+at(-9);
+repo.setPocStatus(dachPausa.id, { status: 'paused' });
+repo.setPocStatus(dachFin.id, { status: 'finished' });
+
 // ── RFPs ──
 at(-10);
 const rfp1 = repo.createPoc(

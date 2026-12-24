@@ -11,7 +11,7 @@ export const COUNTRY_CODES = new Set(
 	TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW`.split(/\s+/),
 );
 
-/** Los que salen arriba en el selector: Iberia y LATAM. */
-export const FREQUENT_COUNTRIES = ['ES', 'PT', 'AD', 'MX', 'CO', 'PE', 'CL', 'AR', 'PA', 'EC', 'CR', 'GT', 'DO', 'UY', 'PY', 'BO', 'SV', 'HN', 'NI', 'VE', 'BR', 'US'];
+/** Los que salen arriba en el selector: Iberia, LATAM y DACH. */
+export const FREQUENT_COUNTRIES = ['ES', 'PT', 'AD', 'MX', 'CO', 'PE', 'CL', 'AR', 'PA', 'EC', 'CR', 'GT', 'DO', 'UY', 'PY', 'BO', 'SV', 'HN', 'NI', 'VE', 'BR', 'US', 'DE', 'AT', 'CH'];
 
 export const isCountry = (code) => COUNTRY_CODES.has(String(code ?? '').toUpperCase());

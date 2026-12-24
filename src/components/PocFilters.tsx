@@ -1,4 +1,4 @@
-// Barra de filtros de las PoCs: buscador, estado, país, owner, orden y vista (tarjetas o lista). Una fila.
+// Barra de filtros de las PoCs: buscador, estado, región, país, owner, orden y vista (panel o lista).
 
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Check, LayoutGrid, List, X } from 'lucide-react';
 import { formatDayMonth } from '../../shared/dates.js';
@@ -11,7 +11,10 @@ import {
 	hasFilters,
 	OUTCOME_REASONS,
 	outcomeOf,
+	region,
+	REGION_ICON,
 	REGION_LABEL,
+	REGIONS,
 	SORT_LABEL,
 	SORTS,
 	type PocFilterState,
@@ -29,7 +32,7 @@ const selectClass = 'h-8 max-w-44 rounded-lg bg-hover px-2 text-[12.5px] text-fg
 
 const OUTCOME_GROUP: Record<Outcome, (kind: PocKind) => string> = {
 	lost: () => 'Perdidas',
-	won: (kind) => (kind === 'rfp' ? 'Adjudicadas' : 'Ganadas'),
+	won: () => 'Ganadas',
 	declined: () => 'Descartadas',
 };
 
@@ -78,7 +81,8 @@ export function PocFilters({
 	onMode: (m: PocViewMode) => void;
 	statuses: { value: StatusFilter; label: string }[];
 }) {
-	const countries = [...new Set(pocs.map((p) => p.country).filter(Boolean) as string[])].sort((a, b) =>
+	const regions = REGIONS.filter((r) => r !== 'none' || filters.region === 'none' || pocs.some((p) => !p.country));
+	const countries = [...new Set(pocs.filter((p) => !filters.region || region(p.country) === filters.region).map((p) => p.country).filter(Boolean) as string[])].sort((a, b) =>
 		countryName(a).localeCompare(countryName(b)),
 	);
 	const owners = [...new Set(pocs.map((p) => p.owner).filter(Boolean) as string[])].sort();
@@ -92,27 +96,46 @@ export function PocFilters({
 			<SearchField
 				value={filters.q}
 				onChange={(q) => set({ q })}
-				placeholder={kind === 'rfp' ? 'Buscar RFP, empresa, partner o expediente' : 'Buscar PoC, empresa o partner'}
-				className="w-56 focus-within:w-64"
+				placeholder={kind === 'rfp' ? 'Buscar RFP…' : 'Buscar PoC…'}
+				className="w-44! focus-within:w-44!"
 			/>
-			<div className="flex gap-0.5 rounded-lg bg-hover p-0.5">
-				{statuses.map((s) => (
-					<button
-						key={s.value}
-						type="button"
-						onClick={() =>
-							// Una razón de perdidas no pinta nada mirando las ganadas.
-							set({ status: s.value, ...(filters.reason && s.value !== 'all' && !filters.reason.startsWith(`${s.value}:`) ? { reason: '' } : {}) })
-						}
-						className={cx(
-							'h-7 rounded-md px-2.5 text-[12px] font-medium transition-colors',
-							filters.status === s.value ? 'bg-raised text-fg shadow-sm' : 'text-fg-3 hover:text-fg-2',
-						)}
-					>
-						{s.label}
-					</button>
+			{statuses.length > 1 && (
+				<div className="flex gap-0.5 rounded-lg bg-hover p-0.5">
+					{statuses.map((s) => (
+						<button
+							key={s.value}
+							type="button"
+							onClick={() =>
+								// Una razón de perdidas no pinta nada mirando las ganadas.
+								set({ status: s.value, ...(filters.reason && s.value !== 'all' && !filters.reason.startsWith(`${s.value}:`) ? { reason: '' } : {}) })
+							}
+							className={cx(
+								'h-7 rounded-md px-2.5 text-[12px] font-medium transition-colors',
+								filters.status === s.value ? 'bg-raised text-fg shadow-sm' : 'text-fg-3 hover:text-fg-2',
+							)}
+						>
+							{s.label}
+						</button>
+					))}
+				</div>
+			)}
+			<select
+				value={filters.region}
+				onChange={(e) => {
+					const r = e.target.value as PocFilterState['region'];
+					// Un país de otra región dejaría el tablero vacío.
+					set({ region: r, ...(r && filters.country && region(filters.country) !== r ? { country: '' } : {}) });
+				}}
+				className={selectClass}
+				aria-label="Región"
+			>
+				<option value="">Todas las regiones</option>
+				{regions.map((r) => (
+					<option key={r} value={r}>
+						{REGION_ICON[r]} {REGION_LABEL[r]}
+					</option>
 				))}
-			</div>
+			</select>
 			<select value={filters.country} onChange={(e) => set({ country: e.target.value })} className={selectClass} aria-label="País">
 				<option value="">Todos los países</option>
 				{countries.map((c) => (
@@ -156,7 +179,6 @@ export function PocFilters({
 				</select>
 			)}
 			{filters.competitor && <FilterChip onClear={() => set({ competitor: '' })}>Frente a {filters.competitor}</FilterChip>}
-			{filters.region && <FilterChip onClear={() => set({ region: '' })}>{REGION_LABEL[filters.region]}</FilterChip>}
 			{period && (
 				<FilterChip onClear={() => set({ from: '' })}>
 					Cerradas desde el {formatDayMonth(filters.from)}
@@ -193,7 +215,7 @@ export function PocFilters({
 				<div className="flex gap-0.5 rounded-lg bg-hover p-0.5">
 					{(
 						[
-							{ value: 'cards', label: 'Tarjetas', icon: <LayoutGrid className="size-3.5" /> },
+							{ value: 'cards', label: 'Panel', icon: <LayoutGrid className="size-3.5" /> },
 							{ value: 'list', label: 'Lista', icon: <List className="size-3.5" /> },
 						] as const
 					).map((m) => (
@@ -201,14 +223,15 @@ export function PocFilters({
 							key={m.value}
 							type="button"
 							onClick={() => onMode(m.value)}
-							aria-label={m.label}
-							title={m.label}
+							aria-pressed={mode === m.value}
+							title={`Ver en ${m.label.toLowerCase()}`}
 							className={cx(
-								'flex h-7 w-8 items-center justify-center rounded-md transition-colors',
+								'flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors',
 								mode === m.value ? 'bg-raised text-fg shadow-sm' : 'text-fg-3 hover:text-fg-2',
 							)}
 						>
 							{m.icon}
+							{m.label}
 						</button>
 					))}
 				</div>

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { copyDb, migrate, openDb } from '../server/db.js';
 import { mapDeal, searchDeals } from '../server/hubspot.js';
 import { createRepo } from '../server/repo.js';
+import { boardGroup } from '../shared/pocs.js';
 
 let clock;
 let repo;
@@ -749,7 +750,7 @@ test('estadísticas por región y país', () => {
 
 	const all = repo.stats(4);
 	assert.equal(all.totals.touches, 3);
-	assert.deepEqual(all.activity_by_region.map((r) => [r.region, r.touches]), [['iberia', 1], ['latam', 1], ['none', 1]]);
+	assert.deepEqual(all.activity_by_region.map((r) => [r.region, r.touches]), [['iberia', 1], ['latam', 1], ['dach', 0], ['none', 1]]);
 	assert.deepEqual(all.regions.map((r) => [r.region, r.active, r.won]), [['iberia', 1, 1], ['latam', 2, 0]]);
 	assert.deepEqual(all.regions[1].amounts, [{ currency: 'USD', value: 35000 }]);
 
@@ -767,6 +768,28 @@ test('estadísticas por región y país', () => {
 	assert.equal(latam.closes[1].latam, 1);
 	assert.equal(latam.pocs.active, 2);
 	assert.equal(simon.country, 'ES');
+});
+
+test('DACH es su propia región: no cuenta como LATAM', () => {
+	repo.createPoc({ name: 'Empresa 30', company: 'Empresa 30', country: 'DE', expected_close_date: '2026-11-15' });
+	repo.createPoc({ name: 'Empresa 31', company: 'Empresa 31', country: 'CH' });
+	repo.createPoc({ name: 'Empresa 32', company: 'Empresa 32', country: 'MX' });
+	assert.deepEqual(repo.stats(4).regions.map((r) => [r.region, r.active]), [['iberia', 0], ['latam', 1], ['dach', 2]]);
+	const dach = repo.stats(4, 'dach');
+	assert.equal(dach.region, 'dach');
+	assert.equal(dach.pocs.active, 2);
+	assert.deepEqual(dach.countries.map((c) => c.country), ['CH', 'DE']);
+	assert.equal(dach.closes.find((c) => c.month === '2026-11').dach, 1);
+	assert.equal(repo.stats(4, 'otra').region, 'all');
+});
+
+test('apartado de cada PoC y RFP en su tablero', () => {
+	const poc = repo.createPoc({ name: 'Empresa 33' });
+	const rfp = repo.createPoc({ kind: 'rfp', name: 'RFP 33' });
+	const move = (p, status) => boardGroup(repo.setPocStatus(p.id, { status, ...(status === 'lost' ? { reasons: ['budget'] } : {}) }));
+	assert.deepEqual([boardGroup(poc), boardGroup(rfp)], ['active', 'active']);
+	assert.deepEqual(['paused', 'finished', 'won', 'lost', 'active'].map((s) => move(poc, s)), ['paused', 'pending', 'won', 'lost', 'active']);
+	assert.deepEqual(['submitted', 'won', 'lost', 'declined', 'preparing'].map((s) => move(rfp, s)), ['pending', 'won', 'lost', 'declined', 'active']);
 });
 
 test('el país tiene que existir', () => {

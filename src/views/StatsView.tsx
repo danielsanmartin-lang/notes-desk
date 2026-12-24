@@ -13,7 +13,9 @@ import {
 	EMPTY_FILTERS,
 	formatSums,
 	reasonLabel as sharedReasonLabel,
+	REGION_ICON,
 	REGION_LABEL,
+	REGIONS,
 	usePersistentState,
 	type PocFilterState,
 } from '../lib/pocs';
@@ -203,14 +205,15 @@ const REGION_FILTERS = [
 	{ value: 'all', label: 'Todas' },
 	{ value: 'iberia', label: 'Iberia' },
 	{ value: 'latam', label: 'LATAM' },
+	{ value: 'dach', label: 'DACH' },
 ] as const;
 
 const REGION_COLOR: Record<RegionKey, string> = {
 	iberia: 'var(--region-iberia)',
 	latam: 'var(--region-latam)',
+	dach: 'var(--region-dach)',
 	none: 'var(--region-none)',
 };
-const REGION_ICON: Record<RegionKey, string> = { iberia: '🇪🇸 🇵🇹', latam: '🌎', none: '🏳️' };
 const MONTH = new Intl.DateTimeFormat('es-ES', { month: 'short' });
 const MONTH_YEAR = new Intl.DateTimeFormat('es-ES', { month: 'long', year: 'numeric' });
 const monthDate = (m: string) => new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1, 1);
@@ -282,7 +285,7 @@ function RegionCard({ r }: { r: Stats['regions'][number] }) {
 export function StatsView() {
 	const [weeks, setWeeks] = useState(12);
 	const [asTable, setAsTable] = useState(false);
-	const [regionPref, setRegionPref] = usePersistentState<{ region: 'all' | 'iberia' | 'latam' }>('zd.stats.region', { region: 'all' });
+	const [regionPref, setRegionPref] = usePersistentState<{ region: Stats['region'] }>('zd.stats.region', { region: 'all' });
 	const regionFilter = regionPref.region;
 	const { data: s } = useStats(weeks, regionFilter);
 	const go = useUI((st) => st.go);
@@ -453,7 +456,7 @@ export function StatsView() {
 									<StackedColumns
 										height={170}
 										label="Actividad por región"
-										data={s.activity_by_region.filter((r) => r.region !== 'none' || r.touches + r.done + r.replies > 0).map((r) => ({ ...r, id: r.region }))}
+										data={s.activity_by_region.filter((r) => r.region === 'iberia' || r.region === 'latam' || r.touches + r.done + r.replies > 0).map((r) => ({ ...r, id: r.region }))}
 										series={SERIES}
 										labelOf={(d) => (d.id === 'none' ? 'Sin región' : REGION_LABEL[d.id as RegionKey])}
 										tooltipTitle={(d) => (d.id === 'none' ? 'Sin región' : REGION_LABEL[d.id as RegionKey])}
@@ -468,7 +471,7 @@ export function StatsView() {
 						{(() => {
 							const cards = s.regions.filter((r) => regionFilter === 'all' || r.region === regionFilter);
 							return (
-								<div className={cx('grid gap-4', cards.length >= 3 ? 'grid-cols-3' : cards.length === 2 ? 'grid-cols-2' : 'grid-cols-1')}>
+								<div className={cx('grid gap-4', cards.length >= 4 ? 'grid-cols-4' : cards.length === 3 ? 'grid-cols-3' : cards.length === 2 ? 'grid-cols-2' : 'grid-cols-1')}>
 									{cards.map((r) => (
 										<RegionCard key={r.region} r={r} />
 									))}
@@ -494,7 +497,7 @@ export function StatsView() {
 							<ChartCard
 								title="Días en PoC"
 								subtitle="PoCs activas, desde su fecha de inicio"
-								right={regionFilter === 'all' ? <Legend items={(['iberia', 'latam'] as const).map((r) => ({ label: REGION_LABEL[r], color: REGION_COLOR[r] }))} /> : undefined}
+								right={regionFilter === 'all' ? <Legend items={REGIONS.filter((r) => r === 'iberia' || r === 'latam' || s.poc_days.some((p) => p.region === r)).map((r) => ({ label: REGION_LABEL[r], color: REGION_COLOR[r] }))} /> : undefined}
 							>
 								{s.poc_days.length ? (
 									<HBars
@@ -517,8 +520,8 @@ export function StatsView() {
 							subtitle={`Cierre previsto de las PoCs en curso, de su ficha${s.closes_earlier ? ` · ${plural(s.closes_earlier, 'tiene', 'tienen')} la fecha de cierre ya pasada` : ''}`}
 							right={
 								<Legend
-									items={(['iberia', 'latam', 'none'] as const)
-										.filter((r) => (regionFilter === 'all' || r === regionFilter) && (r !== 'none' || s.closes.some((c) => c.none)))
+									items={REGIONS
+										.filter((r) => (regionFilter === 'all' || r === regionFilter) && (r === 'iberia' || r === 'latam' || r === regionFilter || s.closes.some((c) => c[r])))
 										.map((r) => ({ label: REGION_LABEL[r], color: REGION_COLOR[r] }))}
 								/>
 							}
@@ -526,8 +529,8 @@ export function StatsView() {
 							<StackedColumns
 								height={180}
 								label="Cierres previstos por mes"
-								data={s.closes.map((c) => ({ id: c.month, iberia: c.iberia, latam: c.latam, none: c.none }))}
-								series={(['iberia', 'latam', 'none'] as const).map((r) => ({ key: r, label: REGION_LABEL[r], color: REGION_COLOR[r] }))}
+								data={s.closes.map((c) => ({ id: c.month, iberia: c.iberia, latam: c.latam, dach: c.dach, none: c.none }))}
+								series={REGIONS.map((r) => ({ key: r, label: REGION_LABEL[r], color: REGION_COLOR[r] }))}
 								labelOf={(d) => MONTH.format(monthDate(d.id)).replace('.', '')}
 								tooltipTitle={(d) => capFirst(MONTH_YEAR.format(monthDate(d.id)))}
 								tooltipExtra={(d) => formatSums(s.closes.find((c) => c.month === d.id)?.amounts ?? [])}

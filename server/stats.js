@@ -1,7 +1,7 @@
 // Estadísticas de actividad, follow-ups, PoCs, preventa (carga por owner, bloqueos, plazos) y RFPs.
 
 import { addDays, daysBetween, isoWeek, parseDate, toDateStr, weekRange } from '../shared/dates.js';
-import { competitorsOf, isOpenPoc, OUTCOME_REASONS, pocCloseDate, regionOf, rfpStage, sumByCurrency } from '../shared/pocs.js';
+import { cleanRegion, competitorsOf, isOpenPoc, OUTCOME_REASONS, pocCloseDate, REGION_KEYS, regionOf, rfpStage, sumByCurrency } from '../shared/pocs.js';
 
 /**
  * Por qué se ganan, se pierden o se descartan: en cuántas aparece cada razón (de más a menos; las que no tienen
@@ -43,7 +43,7 @@ export function createStats({ db, today, fold, accountNames, avgResponseDays, li
 
 	function stats(weeksParam = 12, regionParam = null) {
 		const weeks = cleanWeeks(weeksParam);
-		const R = regionParam === 'iberia' || regionParam === 'latam' ? regionParam : null;
+		const R = cleanRegion(regionParam);
 		const t = today();
 		const from = periodStart(weeks);
 		const to = addDays(t, 1);
@@ -127,7 +127,7 @@ export function createStats({ db, today, fold, accountNames, avgResponseDays, li
 			.sort((a, b) => b.total - a.total)
 			.slice(0, 8);
 
-		const activityByRegion = ['iberia', 'latam', 'none'].map((region) => {
+		const activityByRegion = REGION_KEYS.map((region) => {
 			const r = get(
 				`${ACT} SELECT SUM(kind = 'touch') AS touches, SUM(kind = 'done') AS done, SUM(kind = 'reply') AS replies
 				 FROM act WHERE occurred_at >= @from AND occurred_at < @to AND region = @r`,
@@ -165,9 +165,10 @@ export function createStats({ db, today, fold, accountNames, avgResponseDays, li
 				won_amounts: sumByCurrency(list.filter((p) => p.status === 'won')),
 			};
 		};
-		const regions = ['iberia', 'latam', 'none']
+		// Iberia y LATAM salen siempre; DACH y las que no tienen país, si hay alguna (o si se está mirando esa región).
+		const regions = REGION_KEYS
 			.map((region) => ({ region, ...summary(allPocs.filter((p) => regionOf(p.country) === region)) }))
-			.filter((r) => r.region !== 'none' || r.active + r.paused + r.finished + r.won + r.lost > 0);
+			.filter((r) => r.region === 'iberia' || r.region === 'latam' || r.region === R || r.active + r.paused + r.finished + r.won + r.lost > 0);
 
 		const countryMap = new Map();
 		for (const p of inCourse(inRegion)) {
@@ -193,7 +194,7 @@ export function createStats({ db, today, fold, accountNames, avgResponseDays, li
 		const closes = monthKeys.map((month) => {
 			const list = inCourse(inRegion).filter((p) => pocCloseDate(p)?.slice(0, 7) === month);
 			const by = (r) => list.filter((p) => regionOf(p.country) === r).length;
-			return { month, iberia: by('iberia'), latam: by('latam'), none: by('none'), amounts: sumByCurrency(list) };
+			return { month, iberia: by('iberia'), latam: by('latam'), dach: by('dach'), none: by('none'), amounts: sumByCurrency(list) };
 		});
 		const closesEarlier = inCourse(inRegion).filter((p) => pocCloseDate(p) && pocCloseDate(p).slice(0, 7) < firstMonth).length;
 

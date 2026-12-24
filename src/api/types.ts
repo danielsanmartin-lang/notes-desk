@@ -593,7 +593,7 @@ export interface AccountDetail extends AccountSummary {
 	stats: { touches_30d: number; replies_30d: number; avg_response_days: number | null };
 }
 
-export type RegionKey = 'iberia' | 'latam' | 'none';
+export type RegionKey = 'iberia' | 'latam' | 'dach' | 'none';
 export interface MoneySum {
 	currency: string;
 	value: number;
@@ -634,12 +634,12 @@ export interface CompetitorStat {
 
 export interface Stats {
 	weeks: number;
-	region: 'all' | 'iberia' | 'latam';
+	region: 'all' | Exclude<RegionKey, 'none'>;
 	activity_by_region: { region: RegionKey; touches: number; done: number; replies: number }[];
 	regions: (PocSummary & { region: RegionKey })[];
 	countries: { country: string; region: RegionKey; n: number; amounts: MoneySum[] }[];
 	poc_days: { id: number; name: string; color: string | null; country: string | null; region: RegionKey; days: number }[];
-	closes: { month: string; iberia: number; latam: number; none: number; amounts: MoneySum[] }[];
+	closes: { month: string; iberia: number; latam: number; dach: number; none: number; amounts: MoneySum[] }[];
 	closes_earlier: number;
 	from: string;
 	to: string;
